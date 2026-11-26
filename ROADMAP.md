@@ -1,0 +1,30 @@
+# Roadmap
+
+Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf, Anthropic API, FastAPI, pytest.
+
+## v0.1 — extraction pipeline
+- [x] Repository setup, license, roadmap
+- [ ] pyproject, package layout, ruff + pytest config
+- [ ] Invoice schema (pydantic): supplier, VAT id, invoice number, dates, currency, line items, totals
+- [ ] Synthetic invoice generator (fictional companies) producing PDFs + ground-truth JSON
+- [ ] PDF text extraction with layout-preserving fallback
+- [ ] Extractor interface + offline rule-based baseline extractor
+- [ ] Claude extractor using tool use / structured output
+- [ ] Validation layer: schema validation, totals = sum(lines) + VAT, date sanity
+- [ ] Self-correction loop: re-prompt with validation errors (max 2 retries)
+- [ ] Confidence flags and human-review queue for low-confidence fields
+- [ ] CLI: extract a file or folder to JSON
+- [ ] FastAPI endpoint: POST /extract (PDF upload)
+- [ ] Unit tests for schema, validation and baseline extractor
+
+## v0.2 — evaluation
+- [ ] Eval set: 30 synthetic invoices with ground truth
+- [ ] Field-level metrics: exact match, numeric tolerance, line-item F1
+- [ ] Baseline vs Claude comparison table in README
+- [ ] CI: lint + tests + offline eval gate
+- [ ] README: architecture, metrics, quickstart
+
+## v0.3
+- [ ] Finnish invoice support (Y-tunnus, viitenumero, IBAN validation)
+- [ ] Export to ERP-ready CSV (IFS supplier invoice import format)
+- [ ] Dockerfile
