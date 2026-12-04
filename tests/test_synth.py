@@ -1,0 +1,64 @@
+import json
+from decimal import Decimal
+
+from pypdf import PdfReader
+
+from invoice_agent.schema import Invoice
+from invoice_agent.synth import (
+    finnish_iban,
+    finnish_reference,
+    finnish_vat_id,
+    generate,
+    make_invoice,
+)
+
+
+def test_same_seed_gives_same_invoice():
+    assert make_invoice(7) == make_invoice(7)
+    assert make_invoice(7).invoice != make_invoice(8).invoice
+
+
+def test_ground_truth_totals_are_consistent():
+    for seed in range(1, 40):
+        inv = make_invoice(seed).invoice
+        assert inv.subtotal == sum(line.amount for line in inv.line_items)
+        assert inv.total == inv.subtotal + inv.vat_total
+        for line in inv.line_items:
+            assert line.amount == (line.quantity * line.unit_price).quantize(Decimal("0.01"))
+        assert inv.due_date > inv.issue_date
+
+
+def test_finnish_reference_check_digit():
+    # Worked example: base 123, weights 7-3-1 from the right: 3*7 + 2*3 + 1*1 = 28 -> 2
+    assert finnish_reference(123) == "1232"
+    assert finnish_reference(1000) == "10003"
+
+
+def test_finnish_iban_passes_mod97():
+    iban = finnish_iban("12345600000785")
+    assert iban == "FI2112345600000785"
+    rearranged = iban[4:] + iban[:4]
+    numeric = "".join(str(int(ch, 36)) for ch in rearranged)
+    assert int(numeric) % 97 == 1
+
+
+def test_finnish_vat_id_has_valid_y_tunnus_check_digit():
+    import random
+
+    rng = random.Random(3)
+    for _ in range(20):
+        vat = finnish_vat_id(rng)
+        body, check = vat[2:9], int(vat[9])
+        remainder = sum(int(d) * w for d, w in zip(body, [7, 9, 10, 5, 8, 4, 2], strict=True)) % 11
+        assert check == (0 if remainder == 0 else 11 - remainder)
+
+
+def test_generate_writes_pdf_and_ground_truth(tmp_path):
+    items = generate(tmp_path, count=3)
+    for item in items:
+        truth = Invoice.model_validate(json.loads((tmp_path / f"{item.id}.json").read_text()))
+        assert truth == item.invoice
+        text = PdfReader(tmp_path / f"{item.id}.pdf").pages[0].extract_text()
+        assert item.invoice.invoice_number in text
+        assert item.invoice.supplier.name in text
+        assert item.invoice.iban in text
