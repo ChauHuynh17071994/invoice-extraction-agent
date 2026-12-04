@@ -8,7 +8,7 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
 - [x] Invoice schema (pydantic): supplier, VAT id, invoice number, dates, currency, line items, totals
 - [x] Synthetic invoice generator (fictional companies) producing PDFs + ground-truth JSON
 - [x] PDF text extraction with layout-preserving fallback
-- [ ] Extractor interface + offline rule-based baseline extractor
+- [x] Extractor interface + offline rule-based baseline extractor
 - [ ] Claude extractor using tool use / structured output
 - [ ] Validation layer: schema validation, totals = sum(lines) + VAT, date sanity
 - [ ] Self-correction loop: re-prompt with validation errors (max 2 retries)
@@ -19,6 +19,7 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
 
 ## v0.2 — evaluation
 - [ ] Eval set: 30 synthetic invoices with ground truth
+  - [ ] Harder variants (other label wording, missing fields, multi-currency, totals block on the left) so the clean layouts don't make the rule baseline look perfect
 - [ ] Field-level metrics: exact match, numeric tolerance, line-item F1
 - [ ] Baseline vs Claude comparison table in README
 - [ ] CI: lint + tests + offline eval gate
