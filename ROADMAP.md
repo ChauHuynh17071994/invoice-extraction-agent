@@ -22,6 +22,8 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
 - [ ] Field-level metrics: exact match, numeric tolerance, line-item F1
 - [ ] Baseline vs Claude comparison table in README
 - [ ] CI: lint + tests + offline eval gate
+  - [x] CI: lint + tests on Python 3.11/3.12
+  - [ ] Offline eval gate
 - [ ] README: architecture, metrics, quickstart
 
 ## v0.3
