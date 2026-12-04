@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "invoice-extraction-agent"
+version = "0.0.1"
+description = "Extract schema-validated JSON from invoice PDFs with an LLM, self-correction and field-level evals"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Chau Huynh" }]
+requires-python = ">=3.11"
+dependencies = [
+  "pydantic>=2.6",
+  "pypdf>=4.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5", "fpdf2>=2.7"]
+anthropic = ["anthropic>=0.40"]
+api = ["fastapi>=0.110", "python-multipart>=0.0.9", "uvicorn>=0.29"]
+generate = ["fpdf2>=2.7"]
+
+[project.scripts]
+invoice-agent = "invoice_agent.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
