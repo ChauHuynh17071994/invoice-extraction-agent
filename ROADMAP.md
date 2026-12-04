@@ -5,7 +5,7 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
 ## v0.1 — extraction pipeline
 - [x] Repository setup, license, roadmap
 - [x] pyproject, package layout, ruff + pytest config
-- [ ] Invoice schema (pydantic): supplier, VAT id, invoice number, dates, currency, line items, totals
+- [x] Invoice schema (pydantic): supplier, VAT id, invoice number, dates, currency, line items, totals
 - [ ] Synthetic invoice generator (fictional companies) producing PDFs + ground-truth JSON
 - [ ] PDF text extraction with layout-preserving fallback
 - [ ] Extractor interface + offline rule-based baseline extractor
