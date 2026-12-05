@@ -16,10 +16,11 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .extractors import ExtractionError, Extractor, RegexExtractor
+from .extractors import Extractor, RegexExtractor
 from .pdf_text import pdf_to_text
-from .pipeline import MAX_RETRIES, run_extraction
-from .review import ReviewQueue, triage
+from .pipeline import MAX_RETRIES
+from .review import ReviewQueue
+from .service import build_record
 
 SUFFIXES = (".pdf", ".txt")
 
@@ -52,22 +53,7 @@ def extract_file(
     max_retries: int = MAX_RETRIES,
     queue: ReviewQueue | None = None,
 ) -> dict[str, Any]:
-    text = read_text(path)
-    try:
-        result = run_extraction(extractor, text, max_retries=max_retries)
-    except ExtractionError as exc:
-        return {"source": path.name, "extractor": extractor.name, "ok": False, "error": str(exc)}
-    scores, needs_review = triage(path.name, result, text, queue)
-    return {
-        "source": path.name,
-        "extractor": result.extractor,
-        "ok": result.ok,
-        "attempts": result.attempts,
-        "issues": [str(issue) for issue in result.issues],
-        "needs_review": needs_review,
-        "confidence": scores,
-        "invoice": result.invoice.to_json_dict(),
-    }
+    return build_record(path.name, read_text(path), extractor, max_retries, queue)
 
 
 def _cmd_extract(args: argparse.Namespace) -> int:
