@@ -3,13 +3,16 @@ from decimal import Decimal
 
 from pypdf import PdfReader
 
+from invoice_agent.pdf_text import pdf_to_text
 from invoice_agent.schema import Invoice
 from invoice_agent.synth import (
     finnish_iban,
     finnish_reference,
     finnish_vat_id,
     generate,
+    make_hard_invoice,
     make_invoice,
+    render_pdf,
 )
 
 
@@ -62,3 +65,30 @@ def test_generate_writes_pdf_and_ground_truth(tmp_path):
         assert item.invoice.invoice_number in text
         assert item.invoice.supplier.name in text
         assert item.invoice.iban in text
+
+
+def test_hard_variant_keeps_the_clean_seed_stable():
+    assert make_invoice(4) == make_invoice(4)
+    hard = make_hard_invoice(4)
+    assert hard.variant == "hard" and hard.id == "hard-004"
+    assert hard.invoice.invoice_number == make_invoice(4).invoice.invoice_number
+
+
+def test_hard_variants_cover_every_kind_of_difficulty():
+    items = [make_hard_invoice(seed) for seed in range(1, 16)]
+    assert any(i.invoice.buyer is None for i in items)
+    assert any(i.invoice.due_date is None for i in items)
+    assert any(i.invoice.payment_reference is None for i in items)
+    assert any(i.invoice.currency != "EUR" for i in items)
+    assert any(i.totals_left for i in items)
+    assert any(i.money_style == "dot-comma" for i in items)
+    assert len({i.labels["total"] for i in items}) > 1
+
+
+def test_hard_pdf_shows_what_the_ground_truth_says(tmp_path):
+    items = [make_hard_invoice(seed) for seed in range(1, 16)]
+    item = next(i for i in items if i.money_style == "dot-comma" and i.invoice.buyer is None)
+    text = pdf_to_text(render_pdf(item, tmp_path / "h.pdf")).text
+    assert item.labels["total"] in text
+    assert "Bill to" not in text and "Customer" not in text
+    assert f"{item.labels['total']} {item.invoice.currency}" in text

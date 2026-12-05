@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -79,12 +79,59 @@ def finnish_vat_id(rng: random.Random) -> str:
         return f"FI{body}{0 if remainder == 0 else 11 - remainder}"
 
 
+DEFAULT_LABELS = {
+    "number": "Invoice number",
+    "date": "Invoice date",
+    "due": "Due date",
+    "ref": "Reference",
+    "subtotal": "Subtotal",
+    "vat": "VAT",
+    "total": "Total",
+}
+HARD_LABELS = [
+    {
+        "number": "Bill no.",
+        "date": "Document date",
+        "due": "Payment due",
+        "ref": "Payment reference",
+        "subtotal": "Net amount",
+        "vat": "Tax",
+        "total": "Amount due",
+    },
+    {
+        "number": "Laskun nro",
+        "date": "Laskun pvm",
+        "due": "Maksettava viimeistään",
+        "ref": "Viite",
+        "subtotal": "Veroton yhteensä",
+        "vat": "ALV yhteensä",
+        "total": "Maksettava",
+    },
+    {
+        "number": "Our ref. no",
+        "date": "Dated",
+        "due": "Pay by",
+        "ref": "RF ref",
+        "subtotal": "Sum excl. VAT",
+        "vat": "VAT amount",
+        "total": "Grand total",
+    },
+]
+HARD_CURRENCIES = ["EUR", "SEK", "NOK", "USD"]
+
+
 @dataclass(frozen=True)
 class SyntheticInvoice:
     id: str
     invoice: Invoice
     layout: str
     date_format: str
+    variant: str = "clean"
+    """``clean`` (standard labels and layout) or ``hard`` (see ``make_hard_invoice``)."""
+    labels: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_LABELS))
+    totals_left: bool = False
+    money_style: str | None = None
+    """``None`` follows the layout; ``dot-comma`` prints 1.234,50."""
 
 
 def make_invoice(seed: int) -> SyntheticInvoice:
@@ -134,16 +181,51 @@ def make_invoice(seed: int) -> SyntheticInvoice:
     )
 
 
-def _fmt_money(value: Decimal, layout: str) -> str:
+def make_hard_invoice(seed: int) -> SyntheticInvoice:
+    """A harder variant of ``make_invoice(seed)``.
+
+    Uses a separate random stream so the clean invoice for the same seed is
+    unchanged, then applies some of: other label wording (English or Finnish),
+    missing buyer / due date / reference, a non-EUR currency, totals block on
+    the left and ``1.234,50`` number formatting. The ground truth reflects what
+    the PDF actually shows (missing fields are ``None``).
+    """
+    base = make_invoice(seed)
+    rng = random.Random(seed * 7919 + 17)
+    update: dict = {}
+    if rng.random() < 0.35:
+        update["buyer"] = None
+    if rng.random() < 0.35:
+        update["due_date"] = None
+    if rng.random() < 0.35:
+        update["payment_reference"] = None
+    if rng.random() < 0.5:
+        update["currency"] = rng.choice(HARD_CURRENCIES[1:])
+    return SyntheticInvoice(
+        id=f"hard-{seed:03d}",
+        invoice=base.invoice.model_copy(update=update),
+        layout=base.layout,
+        date_format=rng.choice([*DATE_FORMATS, "%d/%m/%Y"]),
+        variant="hard",
+        labels=dict(rng.choice(HARD_LABELS)),
+        totals_left=rng.random() < 0.5,
+        money_style="dot-comma" if rng.random() < 0.4 else None,
+    )
+
+
+def _fmt_money(value: Decimal, layout: str, style: str | None = None) -> str:
     """Classic layout prints 1,234.50; compact prints the Finnish style 1 234,50."""
     text = f"{value:,.2f}"
+    if style == "dot-comma":
+        return text.replace(",", "X").replace(".", ",").replace("X", ".")
     return text if layout == "classic" else text.replace(",", " ").replace(".", ",")
 
 
 def render_pdf(item: SyntheticInvoice, path: str | Path) -> Path:
     from fpdf import FPDF
 
-    inv, layout = item.invoice, item.layout
+    inv, layout, labels = item.invoice, item.layout, item.labels
+    fmt_money = lambda v: _fmt_money(v, layout, item.money_style)  # noqa: E731
     fmt_date = lambda d: d.strftime(item.date_format)  # noqa: E731
     pdf = FPDF(format="A4")
     pdf.set_auto_page_break(auto=True, margin=15)
@@ -161,25 +243,27 @@ def render_pdf(item: SyntheticInvoice, path: str | Path) -> Path:
     for text in (supplier.name, supplier.address or "", f"VAT ID: {supplier.vat_id}"):
         pdf.cell(0, 5, text, new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)
-    pdf.cell(
-        0,
-        5,
-        "Bill to:" if layout == "classic" else "Asiakas / Customer:",
-        new_x="LMARGIN",
-        new_y="NEXT",
-    )
     if inv.buyer:
+        pdf.cell(
+            0,
+            5,
+            "Bill to:" if layout == "classic" else "Asiakas / Customer:",
+            new_x="LMARGIN",
+            new_y="NEXT",
+        )
         for text in (inv.buyer.name, inv.buyer.address or ""):
             pdf.cell(0, 5, text, new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)
     meta = [
-        ("Invoice number", inv.invoice_number),
-        ("Invoice date", fmt_date(inv.issue_date)),
-        ("Due date", fmt_date(inv.due_date) if inv.due_date else "-"),
-        ("Reference", inv.payment_reference or "-"),
+        (labels["number"], inv.invoice_number),
+        (labels["date"], fmt_date(inv.issue_date)),
+        (labels["due"], fmt_date(inv.due_date) if inv.due_date else "-"),
+        (labels["ref"], inv.payment_reference or "-"),
     ]
     for label, value in meta:
-        pdf.cell(40, 5, f"{label}:")
+        if item.variant == "hard" and value == "-":
+            continue  # hard variants omit missing fields instead of printing "-"
+        pdf.cell(50, 5, f"{label}:")
         pdf.cell(0, 5, value, new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)
     widths = (80, 20, 30, 20, 30)
@@ -194,21 +278,25 @@ def render_pdf(item: SyntheticInvoice, path: str | Path) -> Path:
         cells = (
             line.description,
             f"{line.quantity}",
-            _fmt_money(line.unit_price, layout),
+            fmt_money(line.unit_price),
             f"{line.vat_rate}",
-            _fmt_money(line.amount, layout),
+            fmt_money(line.amount),
         )
         for width, text in zip(widths, cells, strict=True):
             pdf.cell(width, 6, text)
         pdf.ln()
     pdf.ln(2)
     for label, value in (
-        ("Subtotal", inv.subtotal),
-        ("VAT", inv.vat_total),
-        (f"Total {inv.currency}", inv.total),
+        (labels["subtotal"], inv.subtotal),
+        (labels["vat"], inv.vat_total),
+        (f"{labels['total']} {inv.currency}", inv.total),
     ):
-        pdf.cell(150, 6, label, align="R")
-        pdf.cell(30, 6, _fmt_money(value, layout), align="R", new_x="LMARGIN", new_y="NEXT")
+        if item.totals_left:
+            pdf.cell(45, 6, label)
+            pdf.cell(30, 6, fmt_money(value), align="R", new_x="LMARGIN", new_y="NEXT")
+        else:
+            pdf.cell(150, 6, label, align="R")
+            pdf.cell(30, 6, fmt_money(value), align="R", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)
     pdf.cell(0, 5, f"IBAN: {inv.iban}", new_x="LMARGIN", new_y="NEXT")
     out = Path(path)
