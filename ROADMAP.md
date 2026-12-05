@@ -23,7 +23,7 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
 - [x] Field-level metrics: exact match, numeric tolerance, line-item F1
 - [ ] Baseline vs Claude comparison table in README
   - [x] Eval runner: extract the eval set, score it, write JSON + markdown reports split by variant
-  - [ ] Measured baseline numbers in the README
+  - [x] Measured baseline numbers in the README
   - [ ] Claude run on the eval set (needs ANTHROPIC_API_KEY; not available in CI) and its column in the table
 - [x] CI: lint + tests + offline eval gate
   - [x] CI: lint + tests on Python 3.11/3.12

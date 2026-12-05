@@ -4,7 +4,7 @@ Turn invoice PDFs into structured, schema-validated JSON with an LLM, check the 
 
 ## Status
 
-v0.1 (extraction pipeline) is complete; v0.2 (evaluation) is in progress. See [ROADMAP.md](ROADMAP.md).
+v0.1 (extraction pipeline) is complete; v0.2 (evaluation) is in progress: eval set, metrics and offline gate are done, the Claude run is pending. See [ROADMAP.md](ROADMAP.md).
 
 ## Features
 
@@ -53,7 +53,22 @@ uvicorn invoice_agent.api:app
 curl -F file=@samples/inv-001.pdf http://127.0.0.1:8000/extract
 ```
 
-The baseline recovers the clean generated layouts exactly; harder variants and field-level metrics come with the v0.2 eval set, so no accuracy numbers are claimed yet.
+## Results
+
+Eval set: 30 seeded fictional invoices (`invoice-agent generate out/ --eval-set`), 15 **clean** (standard labels and layout) and 15 **hard** (other English/Finnish label wording, missing buyer / due date / reference, SEK/NOK/USD, totals block on the left, `1.234,50` numbers). Metrics: field exact match (money within 0.01) over 12 header fields, line-item F1 matched on description + amount, and exact-match rate for whole invoices.
+
+Measured with `invoice-agent eval` (offline, 2026-12-05):
+
+| extractor | set | extraction rate | exact match | field accuracy | line-item F1 |
+|---|---|---|---|---|---|
+| regex baseline | clean (15) | 100.0% | 100.0% | 100.0% | 100.0% |
+| regex baseline | hard (15) | 0.0% | 0.0% | 0.0% | 0.0% |
+| regex baseline | all (30) | 50.0% | 50.0% | 50.0% | 50.0% |
+| Claude | all (30) | not run yet: needs `ANTHROPIC_API_KEY` | | | |
+
+The rule baseline is all-or-nothing: on the hard variants its patterns miss the invoice number, dates or totals, the schema check fails and nothing is returned. That gap is what the Claude extractor is for; its numbers will be added here only after a real run (`invoice-agent eval --extractor claude`).
+
+CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 50% (the measured baseline).
 
 ## License
 
