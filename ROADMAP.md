@@ -22,6 +22,9 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
   - [x] Harder variants (other label wording, missing fields, multi-currency, totals block on the left) so the clean layouts don't make the rule baseline look perfect
 - [x] Field-level metrics: exact match, numeric tolerance, line-item F1
 - [ ] Baseline vs Claude comparison table in README
+  - [ ] Eval runner: extract the eval set, score it, write JSON + markdown reports split by variant
+  - [ ] Measured baseline numbers in the README
+  - [ ] Claude run on the eval set (needs ANTHROPIC_API_KEY; not available in CI) and its column in the table
 - [ ] CI: lint + tests + offline eval gate
   - [x] CI: lint + tests on Python 3.11/3.12
   - [ ] Offline eval gate
