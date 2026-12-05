@@ -1,21 +1,129 @@
-"""Command line entry point. Subcommands are added as the pipeline lands."""
+"""Command line entry point.
+
+    invoice-agent extract invoice.pdf                     # JSON to stdout
+    invoice-agent extract invoices/ --out out/            # one JSON per PDF
+    invoice-agent extract invoices/ --extractor claude    # needs ANTHROPIC_API_KEY
+
+``.txt`` files are accepted too (already-extracted invoice text).
+"""
 
 from __future__ import annotations
 
 import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
 
 from . import __version__
+from .extractors import ExtractionError, Extractor, RegexExtractor
+from .pdf_text import pdf_to_text
+from .pipeline import MAX_RETRIES, run_extraction
+from .review import ReviewQueue, triage
+
+SUFFIXES = (".pdf", ".txt")
+
+
+def make_extractor(name: str, model: str | None = None) -> Extractor:
+    if name == "regex":
+        return RegexExtractor()
+    if name == "claude":
+        from .claude_extractor import ClaudeExtractor
+
+        return ClaudeExtractor(model=model)
+    raise ValueError(f"unknown extractor {name!r}")
+
+
+def read_text(path: Path) -> str:
+    if path.suffix.lower() == ".txt":
+        return path.read_text(encoding="utf-8")
+    return pdf_to_text(path).text
+
+
+def collect(target: Path) -> list[Path]:
+    if target.is_dir():
+        return sorted(p for p in target.iterdir() if p.suffix.lower() in SUFFIXES)
+    return [target]
+
+
+def extract_file(
+    path: Path,
+    extractor: Extractor,
+    max_retries: int = MAX_RETRIES,
+    queue: ReviewQueue | None = None,
+) -> dict[str, Any]:
+    text = read_text(path)
+    try:
+        result = run_extraction(extractor, text, max_retries=max_retries)
+    except ExtractionError as exc:
+        return {"source": path.name, "extractor": extractor.name, "ok": False, "error": str(exc)}
+    scores, needs_review = triage(path.name, result, text, queue)
+    return {
+        "source": path.name,
+        "extractor": result.extractor,
+        "ok": result.ok,
+        "attempts": result.attempts,
+        "issues": [str(issue) for issue in result.issues],
+        "needs_review": needs_review,
+        "confidence": scores,
+        "invoice": result.invoice.to_json_dict(),
+    }
+
+
+def _cmd_extract(args: argparse.Namespace) -> int:
+    target = Path(args.path)
+    if not target.exists():
+        print(f"error: {target} does not exist", file=sys.stderr)
+        return 2
+    files = collect(target)
+    extractor = make_extractor(args.extractor, args.model)
+    queue = ReviewQueue(Path(args.review_queue)) if args.review_queue else None
+    out_dir = Path(args.out) if args.out else None
+    failed = 0
+    for path in files:
+        record = extract_file(path, extractor, args.max_retries, queue)
+        failed += "error" in record
+        rendered = json.dumps(record, indent=2, ensure_ascii=False)
+        if out_dir:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / f"{path.stem}.json").write_text(rendered + "\n", encoding="utf-8")
+            status = (
+                "FAILED" if "error" in record else ("REVIEW" if record["needs_review"] else "ok")
+            )
+            print(f"{status:7} {path.name}", file=sys.stderr)
+        else:
+            print(rendered)
+    if out_dir:
+        print(f"{len(files) - failed}/{len(files)} extracted into {out_dir}", file=sys.stderr)
+    return 1 if failed else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="invoice-agent", description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="invoice-agent",
+        description="Extract validated JSON from invoice PDFs.",
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    ext = sub.add_parser("extract", help="extract a PDF/TXT file or every one in a folder")
+    ext.add_argument("path", help="invoice file or folder")
+    ext.add_argument("--extractor", choices=["regex", "claude"], default="regex")
+    ext.add_argument("--model", help="Claude model (default: $INVOICE_AGENT_MODEL)")
+    ext.add_argument("--out", help="write <name>.json per invoice into this folder")
+    ext.add_argument("--review-queue", help="append low-confidence invoices to this JSONL file")
+    ext.add_argument("--max-retries", type=int, default=MAX_RETRIES)
+    ext.set_defaults(func=_cmd_extract)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    build_parser().parse_args(argv)
-    return 0
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "func", None):
+        parser.print_help()
+        return 0
+    return args.func(args)
 
 
 if __name__ == "__main__":  # pragma: no cover
