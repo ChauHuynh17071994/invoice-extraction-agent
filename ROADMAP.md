@@ -20,7 +20,7 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
 ## v0.2 — evaluation
 - [x] Eval set: 30 synthetic invoices with ground truth
   - [x] Harder variants (other label wording, missing fields, multi-currency, totals block on the left) so the clean layouts don't make the rule baseline look perfect
-- [ ] Field-level metrics: exact match, numeric tolerance, line-item F1
+- [x] Field-level metrics: exact match, numeric tolerance, line-item F1
 - [ ] Baseline vs Claude comparison table in README
 - [ ] CI: lint + tests + offline eval gate
   - [x] CI: lint + tests on Python 3.11/3.12
