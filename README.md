@@ -44,7 +44,7 @@ pytest -q
 python -c "from invoice_agent.synth import generate; generate('samples', 5)"
 invoice-agent extract samples/ --out out/ --review-queue review.jsonl
 
-# with Claude (needs ANTHROPIC_API_KEY)
+# with Claude: set the variables listed in .env.example (at least ANTHROPIC_API_KEY)
 pip install -e ".[anthropic]"
 invoice-agent extract samples/inv-001.pdf --extractor claude
 
