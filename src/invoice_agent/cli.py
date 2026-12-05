@@ -96,6 +96,29 @@ def _cmd_generate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_eval(args: argparse.Namespace) -> int:
+    from .evaluate import run_eval, to_markdown, write_report
+
+    report = run_eval(make_extractor(args.extractor, args.model), max_retries=args.max_retries)
+    json_path, md_path = write_report(report, args.out)
+    print(to_markdown(report))
+    print(f"reports: {json_path}, {md_path}", file=sys.stderr)
+    failures = []
+    for group, key, floor in (
+        ("overall", "field_accuracy", args.min_field_accuracy),
+        ("clean", "exact_match_rate", args.min_clean_exact),
+    ):
+        if floor is None:
+            continue
+        stats = report["overall"] if group == "overall" else report["by_variant"].get(group, {})
+        value = stats.get(key, 0.0)
+        if value < floor:
+            failures.append(f"{group} {key} {value:.3f} < {floor}")
+    for failure in failures:
+        print(f"GATE FAILED: {failure}", file=sys.stderr)
+    return 1 if failures else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="invoice-agent",
@@ -112,6 +135,15 @@ def build_parser() -> argparse.ArgumentParser:
     ext.add_argument("--review-queue", help="append low-confidence invoices to this JSONL file")
     ext.add_argument("--max-retries", type=int, default=MAX_RETRIES)
     ext.set_defaults(func=_cmd_extract)
+
+    ev = sub.add_parser("eval", help="score an extractor on the 30-invoice eval set")
+    ev.add_argument("--extractor", choices=["regex", "claude"], default="regex")
+    ev.add_argument("--model", help="Claude model (default: $INVOICE_AGENT_MODEL)")
+    ev.add_argument("--out", default="reports", help="folder for JSON + markdown reports")
+    ev.add_argument("--max-retries", type=int, default=MAX_RETRIES)
+    ev.add_argument("--min-field-accuracy", type=float, help="gate: overall field accuracy")
+    ev.add_argument("--min-clean-exact", type=float, help="gate: exact-match rate on clean set")
+    ev.set_defaults(func=_cmd_eval)
 
     gen = sub.add_parser("generate", help="write fictional invoice PDFs with ground truth")
     gen.add_argument("out", help="output folder")
