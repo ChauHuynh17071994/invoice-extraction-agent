@@ -1,0 +1,65 @@
+"""HTTP API: ``POST /extract`` takes a PDF upload and returns the extraction record.
+
+    uvicorn invoice_agent.api:app --reload
+    curl -F file=@invoice.pdf http://127.0.0.1:8000/extract
+
+Configuration via env vars: ``INVOICE_AGENT_EXTRACTOR`` (``regex`` default, or
+``claude``), ``INVOICE_AGENT_MODEL`` and ``INVOICE_AGENT_REVIEW_QUEUE`` (path of
+the JSONL review queue). Needs the ``api`` extra.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, UploadFile
+
+from . import __version__
+from .cli import make_extractor
+from .extractors import Extractor
+from .pdf_text import NoTextLayerError, pdf_to_text
+from .review import ReviewQueue
+from .service import build_record
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+def create_app(
+    extractor_factory: Callable[[], Extractor] | None = None,
+    review_queue: str | Path | None = None,
+) -> FastAPI:
+    name = os.environ.get("INVOICE_AGENT_EXTRACTOR", "regex")
+    factory = extractor_factory or (lambda: make_extractor(name))
+    queue_path = review_queue or os.environ.get("INVOICE_AGENT_REVIEW_QUEUE")
+    queue = ReviewQueue(Path(queue_path)) if queue_path else None
+    app = FastAPI(title="invoice-extraction-agent", version=__version__)
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "version": __version__}
+
+    @app.post("/extract")
+    async def extract(file: UploadFile) -> dict[str, Any]:
+        data = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "file larger than 10 MB")
+        if not data.startswith(b"%PDF"):
+            raise HTTPException(415, "upload a PDF file")
+        try:
+            text = pdf_to_text(data).text
+        except NoTextLayerError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        record = build_record(file.filename or "upload.pdf", text, factory(), queue=queue)
+        if "error" in record:
+            raise HTTPException(422, record["error"])
+        return record
+
+    return app
+
+
+app = create_app()

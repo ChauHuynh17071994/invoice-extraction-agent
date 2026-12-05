@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.5", "fpdf2>=2.7"]
+dev = ["pytest>=8", "ruff>=0.5", "fpdf2>=2.7", "httpx>=0.27"]
 anthropic = ["anthropic>=0.40"]
 api = ["fastapi>=0.110", "python-multipart>=0.0.9", "uvicorn>=0.29"]
 generate = ["fpdf2>=2.7"]

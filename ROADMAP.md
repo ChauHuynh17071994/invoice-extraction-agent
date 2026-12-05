@@ -14,7 +14,7 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
 - [x] Self-correction loop: re-prompt with validation errors (max 2 retries)
 - [x] Confidence flags and human-review queue for low-confidence fields
 - [x] CLI: extract a file or folder to JSON
-- [ ] FastAPI endpoint: POST /extract (PDF upload)
+- [x] FastAPI endpoint: POST /extract (PDF upload)
 - [ ] Unit tests for schema, validation and baseline extractor
 
 ## v0.2 — evaluation
