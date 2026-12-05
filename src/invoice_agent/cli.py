@@ -84,6 +84,18 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+def _cmd_generate(args: argparse.Namespace) -> int:
+    from .synth import eval_set, make_invoice, write_items
+
+    if args.eval_set:
+        items = eval_set()
+    else:
+        items = [make_invoice(s) for s in range(args.start_seed, args.start_seed + args.count)]
+    out = write_items(args.out, items)
+    print(f"wrote {len(items)} invoices (PDF + ground-truth JSON) to {out}", file=sys.stderr)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="invoice-agent",
@@ -100,6 +112,13 @@ def build_parser() -> argparse.ArgumentParser:
     ext.add_argument("--review-queue", help="append low-confidence invoices to this JSONL file")
     ext.add_argument("--max-retries", type=int, default=MAX_RETRIES)
     ext.set_defaults(func=_cmd_extract)
+
+    gen = sub.add_parser("generate", help="write fictional invoice PDFs with ground truth")
+    gen.add_argument("out", help="output folder")
+    gen.add_argument("--count", type=int, default=5)
+    gen.add_argument("--start-seed", type=int, default=1)
+    gen.add_argument("--eval-set", action="store_true", help="the fixed 30-invoice eval set")
+    gen.set_defaults(func=_cmd_generate)
     return parser
 
 

@@ -6,6 +6,7 @@ from pypdf import PdfReader
 from invoice_agent.pdf_text import pdf_to_text
 from invoice_agent.schema import Invoice
 from invoice_agent.synth import (
+    eval_set,
     finnish_iban,
     finnish_reference,
     finnish_vat_id,
@@ -92,3 +93,11 @@ def test_hard_pdf_shows_what_the_ground_truth_says(tmp_path):
     assert item.labels["total"] in text
     assert "Bill to" not in text and "Customer" not in text
     assert f"{item.labels['total']} {item.invoice.currency}" in text
+
+
+def test_eval_set_is_30_fixed_invoices_half_hard():
+    items = eval_set()
+    assert len(items) == 30
+    assert [i.variant for i in items].count("hard") == 15
+    assert len({i.id for i in items}) == 30
+    assert [i.invoice for i in eval_set()] == [i.invoice for i in items]

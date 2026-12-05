@@ -48,3 +48,12 @@ def test_missing_path_is_a_usage_error(tmp_path, capsys):
 def test_no_command_prints_help(capsys):
     assert main([]) == 0
     assert "extract" in capsys.readouterr().out
+
+
+def test_generate_eval_set_writes_pdfs_truth_and_manifest(tmp_path, capsys):
+    assert main(["generate", str(tmp_path), "--eval-set"]) == 0
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    assert len(manifest) == 30
+    assert len(list(tmp_path.glob("*.pdf"))) == 30
+    assert (tmp_path / "hard-016.json").exists()
+    assert "wrote 30 invoices" in capsys.readouterr().err

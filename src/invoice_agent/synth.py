@@ -316,3 +316,39 @@ def generate(out_dir: str | Path, count: int, start_seed: int = 1) -> list[Synth
             encoding="utf-8",
         )
     return items
+
+
+EVAL_CLEAN_SEEDS = range(1, 16)
+EVAL_HARD_SEEDS = range(16, 31)
+
+
+def eval_set() -> list[SyntheticInvoice]:
+    """The fixed 30-invoice eval set: 15 clean layouts (seeds 1-15), 15 hard (seeds 16-30)."""
+    return [make_invoice(s) for s in EVAL_CLEAN_SEEDS] + [
+        make_hard_invoice(s) for s in EVAL_HARD_SEEDS
+    ]
+
+
+def write_items(out_dir: str | Path, items: list[SyntheticInvoice]) -> Path:
+    """Write ``<id>.pdf``, ``<id>.json`` and a ``manifest.json`` describing each item."""
+    out = Path(out_dir)
+    manifest = []
+    for item in items:
+        render_pdf(item, out / f"{item.id}.pdf")
+        (out / f"{item.id}.json").write_text(
+            json.dumps(item.invoice.to_json_dict(), indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        manifest.append(
+            {
+                "id": item.id,
+                "variant": item.variant,
+                "layout": item.layout,
+                "date_format": item.date_format,
+                "labels": item.labels,
+                "totals_left": item.totals_left,
+                "money_style": item.money_style,
+            }
+        )
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return out
