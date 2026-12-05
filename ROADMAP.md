@@ -11,7 +11,7 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
 - [x] Extractor interface + offline rule-based baseline extractor
 - [x] Claude extractor using tool use / structured output
 - [x] Validation layer: schema validation, totals = sum(lines) + VAT, date sanity
-- [ ] Self-correction loop: re-prompt with validation errors (max 2 retries)
+- [x] Self-correction loop: re-prompt with validation errors (max 2 retries)
 - [ ] Confidence flags and human-review queue for low-confidence fields
 - [ ] CLI: extract a file or folder to JSON
 - [ ] FastAPI endpoint: POST /extract (PDF upload)
