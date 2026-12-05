@@ -1,0 +1,47 @@
+import pytest
+
+from invoice_agent.claude_extractor import TOOL_NAME, ClaudeExtractor, tool_definition
+from invoice_agent.extractors import ExtractionError
+from invoice_agent.synth import make_invoice
+
+
+def test_tool_schema_is_the_invoice_schema():
+    tool = tool_definition()
+    assert tool["name"] == TOOL_NAME
+    props = tool["input_schema"]["properties"]
+    assert {"supplier", "invoice_number", "line_items", "total"} <= props.keys()
+
+
+def test_extract_returns_valid_invoice_and_forces_the_tool(fake_client):
+    truth = make_invoice(3).invoice
+    client = fake_client([truth.to_json_dict()])
+    extractor = ClaudeExtractor(client=client, model="test-model")
+
+    got = extractor.extract("INVOICE ...")
+
+    assert got == truth
+    call = client.messages.calls[0]
+    assert call["model"] == "test-model"
+    assert call["tool_choice"] == {"type": "tool", "name": TOOL_NAME}
+    assert "<invoice>\nINVOICE ...\n</invoice>" in call["messages"][0]["content"]
+    assert extractor.usage == {"input_tokens": 100, "output_tokens": 50, "calls": 1}
+    assert extractor.name == "claude:test-model"
+
+
+def test_schema_errors_raise_with_the_raw_partial(fake_client):
+    bad = {"invoice_number": "A-1", "currency": "euro"}
+    extractor = ClaudeExtractor(client=fake_client([bad]))
+    with pytest.raises(ExtractionError) as exc:
+        extractor.extract("x")
+    assert exc.value.partial == bad
+
+
+def test_missing_tool_call_is_an_extraction_error(fake_client):
+    extractor = ClaudeExtractor(client=fake_client([None]))
+    with pytest.raises(ExtractionError, match="did not call"):
+        extractor.extract("x")
+
+
+def test_model_comes_from_env(monkeypatch, fake_client):
+    monkeypatch.setenv("INVOICE_AGENT_MODEL", "claude-env-model")
+    assert ClaudeExtractor(client=fake_client([])).model == "claude-env-model"
