@@ -45,3 +45,58 @@ def test_baseline_reports_partial_data_when_schema_fails():
     with pytest.raises(ExtractionError) as exc:
         RegexExtractor().extract("INVOICE\nAcme Oy\nInvoice number: A-1\n")
     assert exc.value.partial["invoice_number"] == "A-1"
+
+
+FINNISH_TEXT = """\
+LASKU
+Revontuli Cleaning Oy
+Kauppakatu 21, 40100 Jyväskylä
+Y-tunnus: FI 2345 6782
+
+Asiakas / Customer:
+Aalto Bakery Oy
+Leipurinkuja 2, 90100 Oulu
+
+Laskun numero: LASKU-2026-0007
+Päiväys: 03.11.2026
+Eräpäivä: 17.11.2026
+Viitenumero: 1234 5612
+
+Description                 Qty   Unit price  VAT %   Amount
+Floor cleaning, m2          120   1,85        25.5    222,00
+
+Subtotal   222,00
+VAT        56,61
+Total SEK  278,61
+"""
+
+
+def test_baseline_reads_finnish_labels_and_currency():
+    inv = RegexExtractor().extract(FINNISH_TEXT)
+    assert inv.supplier.name == "Revontuli Cleaning Oy"
+    assert inv.supplier.vat_id == "FI23456782"
+    assert inv.buyer is not None and inv.buyer.name == "Aalto Bakery Oy"
+    assert inv.invoice_number == "LASKU-2026-0007"
+    assert inv.issue_date == date(2026, 11, 3)
+    assert inv.due_date == date(2026, 11, 17)
+    assert inv.payment_reference == "12345612"
+    assert inv.currency == "SEK"
+    [line] = inv.line_items
+    assert (line.quantity, line.unit_price, line.amount) == (120, Decimal("1.85"), Decimal("222"))
+    assert inv.total == Decimal("278.61")
+
+
+def test_baseline_skips_unparseable_due_date():
+    text = FINNISH_TEXT.replace("Eräpäivä: 17.11.2026", "Eräpäivä: on receipt")
+    assert RegexExtractor().extract(text).due_date is None
+
+
+@pytest.mark.parametrize("text", ["abc", "1.2.3"])
+def test_parse_money_rejects_garbage(text):
+    with pytest.raises(ValueError, match="not an amount"):
+        parse_money(text)
+
+
+def test_parse_date_rejects_unknown_format():
+    with pytest.raises(ValueError, match="unrecognised date"):
+        parse_date("Nov 3rd")

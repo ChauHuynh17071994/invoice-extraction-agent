@@ -15,7 +15,7 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
 - [x] Confidence flags and human-review queue for low-confidence fields
 - [x] CLI: extract a file or folder to JSON
 - [x] FastAPI endpoint: POST /extract (PDF upload)
-- [ ] Unit tests for schema, validation and baseline extractor
+- [x] Unit tests for schema, validation and baseline extractor
 
 ## v0.2 — evaluation
 - [ ] Eval set: 30 synthetic invoices with ground truth
