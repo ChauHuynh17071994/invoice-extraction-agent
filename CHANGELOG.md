@@ -1,0 +1,21 @@
+# Changelog
+
+## 0.1.0 — 2026-12-05
+
+Extraction pipeline (v0.1) plus the first part of the evaluation work (v0.2).
+
+### Added
+- Claude extractor: forced `record_invoice` tool whose input schema is the `Invoice` model.
+- Validation layer: line amounts, subtotal, per-line VAT, total and date sanity; reports every issue.
+- Self-correction loop: validation and schema errors sent back as `is_error` tool results, max 2 retries.
+- Per-field confidence (grounding in the PDF text + checks) and a JSONL human-review queue.
+- CLI: `invoice-agent extract` (file or folder), `generate` (incl. `--eval-set`) and `eval` with gates.
+- FastAPI `POST /extract` for PDF uploads and `GET /health`.
+- Hard synthetic variants and a fixed 30-invoice eval set (15 clean, 15 hard).
+- Metrics: field exact match, money tolerance, line-item precision/recall/F1.
+- CI: offline eval job with a baseline gate and the eval table in the job summary.
+- `.env.example`.
+
+## 0.0.1
+
+- Invoice schema, synthetic invoice generator, PDF text extraction and the regex baseline.
