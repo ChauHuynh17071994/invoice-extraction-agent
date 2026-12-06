@@ -8,7 +8,7 @@ Accounts-payable teams still key supplier invoices into the ERP by hand. Every s
 
 ## Status
 
-v0.1 (extraction pipeline) is complete; v0.2 (evaluation) is in progress: eval set, metrics and offline gate are done, the Claude run is pending. See [ROADMAP.md](ROADMAP.md).
+v0.1 (extraction pipeline) and v0.3 (Finnish identifiers, ERP CSV export, Docker) are complete. v0.2 (evaluation) is done except the measured Claude run, which needs an `ANTHROPIC_API_KEY` that CI does not have. See [ROADMAP.md](ROADMAP.md).
 
 ## Features
 
@@ -20,6 +20,8 @@ v0.1 (extraction pipeline) is complete; v0.2 (evaluation) is in progress: eval s
 - **Self-correction**: schema or validation errors go back to Claude as an `is_error` tool result in the same conversation; at most 2 retries, then the best attempt is returned with its remaining issues.
 - **Confidence and review queue**: each field scores 1.0 when its value is found in the PDF text and passes the checks, 0.5 when it cannot be found (possible hallucination), 0.2 when a check fails on it. Invoices with any field below 0.7 are appended to a JSONL review queue.
 - **CLI** and **FastAPI** (`POST /extract`) on top of the same service function.
+- **ERP export**: `invoice-agent export-csv` turns verified records into an IFS-style supplier invoice header CSV and an item CSV; failed and review-flagged invoices are left out unless asked.
+- **Docker**: non-root image that serves the API and carries the CLI; CI builds it and runs an extraction, the CSV export and `POST /extract` inside it.
 - **Synthetic data**: seeded fictional Finnish/Nordic invoices rendered to PDF with ground-truth JSON (valid IBAN, Y-tunnus and reference check digits).
 
 ## Finnish invoices
@@ -77,6 +79,38 @@ invoice-agent extract samples/inv-001.pdf --extractor claude
 uvicorn invoice_agent.api:app
 curl -F file=@samples/inv-001.pdf http://127.0.0.1:8000/extract
 ```
+
+## Export to the ERP
+
+```bash
+invoice-agent extract samples/ --out out/
+invoice-agent export-csv out/ --csv-out erp/ --company 10 --tax-code 25.5=FI-STD --tax-code 14=FI-RED
+```
+
+Two files, UTF-8 with BOM and `;` as delimiter so Excel opens them directly, joined on `company` + `supplier_id` + `invoice_no`:
+
+| file | one row per | columns |
+|---|---|---|
+| `supplier_invoices.csv` | invoice | company, supplier_id (VAT id), supplier_name, invoice_no, invoice_date, due_date, currency, net_amount, vat_amount, gross_amount, payment_reference, iban, line_count |
+| `supplier_invoice_items.csv` | invoice line | company, supplier_id, invoice_no, line_no, description, quantity, unit_price, tax_code, vat_rate, net_amount, vat_amount |
+
+The layout mirrors how an IFS Cloud supplier invoice is split into a header and items. The column names are this project's own, to be mapped once in an IFS external-file or data-migration template; they are not an official IFS file definition. Only records that passed validation and need no review are exported by default (`--include-review` to override), so the CSV is what could be posted without a person looking at it.
+
+## Docker
+
+```bash
+docker build -t invoice-agent .
+docker run --rm -p 8000:8000 invoice-agent                     # API on :8000, regex extractor
+curl -F file=@samples/inv-001.pdf http://127.0.0.1:8000/extract
+
+# CLI in the same image, files in a mounted folder
+docker run --rm -v "$PWD/samples:/data" invoice-agent invoice-agent extract /data --out /data/out
+
+# Claude extractor: key and model from your .env (never baked into the image)
+docker run --rm -p 8000:8000 --env-file .env -e INVOICE_AGENT_EXTRACTOR=claude invoice-agent
+```
+
+The image runs as uid 10001, has a `/health` healthcheck and keeps the review queue in the `/app/review` volume.
 
 ## Evaluation quickstart
 
