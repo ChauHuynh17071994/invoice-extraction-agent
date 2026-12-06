@@ -17,6 +17,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
+from .finnish import make_iban, make_reference, y_tunnus_check_digit
 from .schema import Invoice, LineItem, Party
 
 CENT = Decimal("0.01")
@@ -56,27 +57,21 @@ def money(value: Decimal) -> Decimal:
 
 def finnish_reference(base: int) -> str:
     """Finnish payment reference (viitenumero): base digits + 7-3-1 check digit."""
-    digits = str(base)
-    weights = [7, 3, 1]
-    total = sum(int(d) * weights[i % 3] for i, d in enumerate(reversed(digits)))
-    return digits + str((10 - total % 10) % 10)
+    return make_reference(base)
 
 
 def finnish_iban(bban: str) -> str:
     """Valid FI IBAN (mod-97 check digits) for a 14-digit fictional BBAN."""
-    rearranged = bban + "1518" + "00"  # F=15, I=18
-    check = 98 - int(rearranged) % 97
-    return f"FI{check:02d}{bban}"
+    return make_iban("FI", bban)
 
 
 def finnish_vat_id(rng: random.Random) -> str:
     """Fictional Y-tunnus with a valid mod-11 check digit, as a VAT id (FI + 8 digits)."""
     while True:
         body = f"{rng.randint(1000000, 3299999):07d}"
-        remainder = sum(int(d) * w for d, w in zip(body, [7, 9, 10, 5, 8, 4, 2], strict=True)) % 11
-        if remainder == 1:
-            continue
-        return f"FI{body}{0 if remainder == 0 else 11 - remainder}"
+        check = y_tunnus_check_digit(body)
+        if check is not None:
+            return f"FI{body}{check}"
 
 
 DEFAULT_LABELS = {

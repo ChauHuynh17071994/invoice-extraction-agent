@@ -35,8 +35,8 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
 
 ## v0.3
 - [ ] Finnish invoice support (Y-tunnus, viitenumero, IBAN validation)
-  - [ ] Identifier module: Y-tunnus, FI/RF payment references and IBAN checksums
-  - [ ] Synthetic generator reuses the identifier module
+  - [x] Identifier module: Y-tunnus, FI/RF payment references and IBAN checksums
+  - [x] Synthetic generator reuses the identifier module
   - [ ] Validation layer flags invalid IBAN, VAT id and payment reference
   - [ ] Regex baseline reads Finnish labels (Laskun nro, Viite, Maksettava, ...)
   - [ ] Re-measure the baseline and document Finnish support in the README

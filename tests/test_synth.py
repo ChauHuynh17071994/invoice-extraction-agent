@@ -101,3 +101,14 @@ def test_eval_set_is_30_fixed_invoices_half_hard():
     assert [i.variant for i in items].count("hard") == 15
     assert len({i.id for i in items}) == 30
     assert [i.invoice for i in eval_set()] == [i.invoice for i in items]
+
+
+def test_generated_identifiers_pass_the_finnish_validators():
+    from invoice_agent.finnish import is_valid_iban, is_valid_payment_reference, is_valid_y_tunnus
+    from invoice_agent.synth import make_invoice
+
+    for seed in range(1, 21):
+        inv = make_invoice(seed).invoice
+        assert is_valid_y_tunnus(inv.supplier.vat_id)
+        assert is_valid_iban(inv.iban)
+        assert is_valid_payment_reference(inv.payment_reference)
