@@ -13,6 +13,10 @@ Checks:
 - ``subtotal + vat_total == total``
 - dates: due date not before issue date, issue date not in the future, and not
   absurdly old
+- identifiers: IBAN mod-97 checksum, Finnish VAT ids (``FI`` + Y-tunnus) and
+  numeric/RF payment references. A misread digit in one of these is the most
+  expensive extraction error (money goes to the wrong account or the payment
+  cannot be matched), and the check digits catch most of them.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
+from .finnish import is_valid_iban, is_valid_payment_reference, is_valid_y_tunnus
 from .schema import Invoice
 
 Severity = Literal["error", "warning"]
@@ -105,6 +110,29 @@ def validate_invoice(
                 f"issue date {invoice.issue_date} is more than {max_age_days} days old",
                 severity="warning",
             )
+        )
+    issues.extend(identifier_issues(invoice))
+    return issues
+
+
+def identifier_issues(invoice: Invoice) -> list[Issue]:
+    """Checksum problems in IBAN, Finnish VAT ids and payment references."""
+    issues: list[Issue] = []
+    if invoice.iban and not is_valid_iban(invoice.iban):
+        issues.append(Issue("iban", f"IBAN {invoice.iban} fails the mod-97 checksum or length"))
+    for role, party in (("supplier", invoice.supplier), ("buyer", invoice.buyer)):
+        vat = party.vat_id if party else None
+        if vat and vat.startswith("FI") and not is_valid_y_tunnus(vat):
+            issues.append(
+                Issue(f"{role}.vat_id", f"Finnish VAT id {vat} has a wrong Y-tunnus check digit")
+            )
+    ref = invoice.payment_reference
+    # Only numeric (viitenumero) and RF references have check digits; free-text
+    # references on foreign invoices are left alone.
+    has_check_digit = bool(ref) and (ref.replace(" ", "").isdigit() or ref.upper().startswith("RF"))
+    if has_check_digit and not is_valid_payment_reference(ref):
+        issues.append(
+            Issue("payment_reference", f"payment reference {ref} has a wrong check digit")
         )
     return issues
 

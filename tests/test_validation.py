@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 
 from invoice_agent.synth import make_invoice
-from invoice_agent.validation import errors, validate_invoice
+from invoice_agent.validation import errors, identifier_issues, validate_invoice
 
 TODAY = date(2026, 12, 31)
 
@@ -62,3 +62,41 @@ def test_date_checks():
     issues = validate_invoice(old, today=TODAY)
     assert issues[0].severity == "warning"
     assert errors(issues) == []
+
+
+def test_valid_identifiers_raise_nothing():
+    inv = make_invoice(5).invoice
+    assert identifier_issues(inv) == []
+
+
+def test_misread_iban_digit_is_an_error():
+    inv = make_invoice(5).invoice
+    digits = list(inv.iban)
+    digits[-1] = "0" if digits[-1] != "0" else "1"
+    issues = validate_invoice(_changed(iban="".join(digits)), today=TODAY)
+    assert [i.field for i in errors(issues)] == ["iban"]
+
+
+def test_wrong_finnish_vat_id_and_reference_check_digits():
+    inv = make_invoice(5).invoice
+    supplier = inv.supplier.model_copy(update={"vat_id": "FI07375463"})
+    ref = inv.payment_reference
+    bad_ref = ref[:-1] + str((int(ref[-1]) + 1) % 10)
+    issues = identifier_issues(
+        inv.model_copy(update={"supplier": supplier, "payment_reference": bad_ref})
+    )
+    assert {i.field for i in issues} == {"supplier.vat_id", "payment_reference"}
+
+
+def test_foreign_ids_and_free_text_references_are_not_checked():
+    inv = make_invoice(5).invoice
+    supplier = inv.supplier.model_copy(update={"vat_id": "SE556677889901"})
+    other = inv.model_copy(update={"supplier": supplier, "payment_reference": "PO-4471/B"})
+    assert identifier_issues(other) == []
+
+
+def test_rf_reference_is_checked():
+    inv = make_invoice(5).invoice
+    assert identifier_issues(inv.model_copy(update={"payment_reference": "RF18539007547034"})) == []
+    bad = inv.model_copy(update={"payment_reference": "RF19539007547034"})
+    assert [i.field for i in identifier_issues(bad)] == ["payment_reference"]
