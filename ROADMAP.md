@@ -28,10 +28,10 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
 - [x] CI: lint + tests + offline eval gate
   - [x] CI: lint + tests on Python 3.11/3.12
   - [x] Offline eval gate
-- [ ] README: architecture, metrics, quickstart
+- [x] README: architecture, metrics, quickstart
   - [x] Architecture diagram and quickstart
   - [x] Measured baseline numbers
-  - [ ] Problem statement, metric definitions and eval quickstart
+  - [x] Problem statement, metric definitions and eval quickstart
 
 ## v0.3
 - [ ] Finnish invoice support (Y-tunnus, viitenumero, IBAN validation)

@@ -2,6 +2,10 @@
 
 Turn invoice PDFs into structured, schema-validated JSON with an LLM, check the numbers add up, retry with the validation errors when they don't, and measure field-level accuracy against ground truth.
 
+## Problem
+
+Accounts-payable teams still key supplier invoices into the ERP by hand. Every supplier lays its PDF out differently, so template rules break on the first new layout, and a plain LLM call is not safe either: it can return totals that do not add up or invent a due date that is not on the page. This project treats extraction as a pipeline with checks: a structured schema, arithmetic and date validation, a retry that hands the model its own errors, a per-field confidence score that routes doubtful invoices to a person, and an eval set that measures field-level accuracy so a prompt or model change can be compared with numbers instead of impressions.
+
 ## Status
 
 v0.1 (extraction pipeline) is complete; v0.2 (evaluation) is in progress: eval set, metrics and offline gate are done, the Claude run is pending. See [ROADMAP.md](ROADMAP.md).
@@ -52,6 +56,33 @@ invoice-agent extract samples/inv-001.pdf --extractor claude
 uvicorn invoice_agent.api:app
 curl -F file=@samples/inv-001.pdf http://127.0.0.1:8000/extract
 ```
+
+## Evaluation quickstart
+
+```bash
+# write the fixed eval set (30 PDFs + ground-truth JSON) to look at it
+invoice-agent generate eval-set/ --eval-set
+
+# score the offline baseline; JSON + markdown reports land in reports/
+invoice-agent eval --out reports
+
+# same, as a CI gate (exit code 1 when a floor is missed)
+invoice-agent eval --min-clean-exact 1.0 --min-field-accuracy 0.5
+
+# score Claude (needs ANTHROPIC_API_KEY)
+invoice-agent eval --extractor claude --model claude-sonnet-4-5
+```
+
+## Metrics
+
+| metric | definition |
+|---|---|
+| extraction rate | share of invoices for which the extractor returned a schema-valid `Invoice` |
+| exact match | share of invoices where all 12 header fields are right and line-item F1 is 1.0 |
+| field accuracy | share of the 12 header fields that are correct, averaged over invoices; text fields (supplier name and VAT id, buyer name, invoice number, dates, currency, reference, IBAN) match after whitespace/case normalisation, money fields (subtotal, VAT, total) within 0.01. A field missing from the ground truth must also be missing from the prediction, so an invented due date counts as wrong |
+| line-item F1 | lines matched one-to-one on description + net amount, then precision/recall/F1 |
+
+A failed extraction scores every field as wrong, so the numbers punish an extractor that gives up as much as one that guesses.
 
 ## Results
 
