@@ -40,7 +40,7 @@ jobs:
       - name: Offline eval gate (regex baseline, no API key)
         # Floors are the measured baseline: clean layouts must stay fully recovered and the
         # overall field accuracy must not drop below it.
-        run: invoice-agent eval --out reports --min-clean-exact 1.0 --min-field-accuracy 0.5
+        run: invoice-agent eval --out reports --min-clean-exact 1.0 --min-field-accuracy 0.7
       - name: Publish eval table
         if: always()
         run: cat reports/*.md >> "$GITHUB_STEP_SUMMARY"
