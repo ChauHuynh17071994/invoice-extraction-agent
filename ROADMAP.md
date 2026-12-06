@@ -40,9 +40,9 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
   - [x] Validation layer flags invalid IBAN, VAT id and payment reference
   - [x] Regex baseline reads Finnish labels (Laskun nro, Viite, Maksettava, ...)
   - [x] Re-measure the baseline and document Finnish support in the README
-- [ ] Export to ERP-ready CSV (IFS supplier invoice import format)
+- [x] Export to ERP-ready CSV (IFS supplier invoice import format)
   - [x] Export module: header + line rows in an IFS-style supplier invoice layout
-  - [ ] `invoice-agent export-csv` CLI command
+  - [x] `invoice-agent export-csv` CLI command
 - [ ] Dockerfile
   - [ ] Image for the CLI and the API, non-root
   - [ ] CI: build the image and run an offline extraction inside it

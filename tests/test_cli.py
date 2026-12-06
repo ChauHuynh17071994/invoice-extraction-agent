@@ -57,3 +57,60 @@ def test_generate_eval_set_writes_pdfs_truth_and_manifest(tmp_path, capsys):
     assert len(list(tmp_path.glob("*.pdf"))) == 30
     assert (tmp_path / "hard-016.json").exists()
     assert "wrote 30 invoices" in capsys.readouterr().err
+
+
+def _extract_to(tmp_path, count=3):
+    items = generate(tmp_path / "in", count)
+    (tmp_path / "in" / "broken.txt").write_text("not an invoice\n", encoding="utf-8")
+    main(["extract", str(tmp_path / "in"), "--out", str(tmp_path / "out")])
+    return items
+
+
+def test_export_csv_writes_headers_and_items_and_skips_failures(tmp_path, capsys):
+    items = _extract_to(tmp_path)
+    code = main(
+        [
+            "export-csv",
+            str(tmp_path / "out"),
+            "--csv-out",
+            str(tmp_path / "erp"),
+            "--company",
+            "FI01",
+            "--tax-code",
+            "25.5=FI-STD",
+        ]
+    )
+    assert code == 0
+    err = capsys.readouterr().err
+    assert "skipped broken.txt (extraction failed)" in err
+    assert f"exported {len(items)} invoices" in err
+    head = (tmp_path / "erp" / "supplier_invoices.csv").read_text(encoding="utf-8-sig")
+    lines = head.splitlines()
+    assert lines[0].startswith("company;supplier_id;supplier_name;invoice_no")
+    assert len(lines) == 1 + len(items)
+    assert all(line.startswith("FI01;") for line in lines[1:])
+    item_csv = (tmp_path / "erp" / "supplier_invoice_items.csv").read_text(encoding="utf-8-sig")
+    expected_lines = sum(len(i.invoice.line_items) for i in items)
+    assert len(item_csv.splitlines()) == 1 + expected_lines
+
+
+def test_export_csv_skips_review_flagged_records_unless_asked(tmp_path, capsys):
+    _extract_to(tmp_path, count=2)
+    record_path = sorted((tmp_path / "out").glob("inv-*.json"))[0]
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record["needs_review"] = True
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+
+    main(["export-csv", str(tmp_path / "out"), "--csv-out", str(tmp_path / "a")])
+    assert "(needs review)" in capsys.readouterr().err
+    main(
+        ["export-csv", str(tmp_path / "out"), "--csv-out", str(tmp_path / "b"), "--include-review"]
+    )
+    assert "exported 2 invoices" in capsys.readouterr().err
+
+
+def test_export_csv_rejects_bad_tax_code_and_missing_path(tmp_path, capsys):
+    assert main(["export-csv", str(tmp_path / "nope")]) == 2
+    (tmp_path / "empty").mkdir()
+    assert main(["export-csv", str(tmp_path / "empty"), "--tax-code", "25.5"]) == 2
+    assert "RATE=CODE" in capsys.readouterr().err

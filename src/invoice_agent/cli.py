@@ -3,6 +3,7 @@
     invoice-agent extract invoice.pdf                     # JSON to stdout
     invoice-agent extract invoices/ --out out/            # one JSON per PDF
     invoice-agent extract invoices/ --extractor claude    # needs ANTHROPIC_API_KEY
+    invoice-agent export-csv out/ --csv-out erp/          # IFS-style header + item CSV
 
 ``.txt`` files are accepted too (already-extracted invoice text).
 """
@@ -119,6 +120,46 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+def load_records(target: Path) -> list[dict[str, Any]]:
+    """Extraction records written by ``extract --out`` (a folder or single JSON files)."""
+    paths = sorted(target.glob("*.json")) if target.is_dir() else [target]
+    return [json.loads(p.read_text(encoding="utf-8")) for p in paths]
+
+
+def _cmd_export_csv(args: argparse.Namespace) -> int:
+    from .export import ExportOptions, write_csv
+    from .schema import Invoice
+
+    target = Path(args.path)
+    if not target.exists():
+        print(f"error: {target} does not exist", file=sys.stderr)
+        return 2
+    tax_codes = {}
+    for pair in args.tax_code:
+        rate, sep, code = pair.partition("=")
+        if not sep or not rate or not code:
+            print(f"error: --tax-code expects RATE=CODE, got {pair!r}", file=sys.stderr)
+            return 2
+        tax_codes[rate] = code
+    invoices, skipped = [], []
+    for record in load_records(target):
+        source = record.get("source", "?")
+        if "invoice" not in record:
+            skipped.append(f"{source} (extraction failed)")
+        elif not record.get("ok", False):
+            skipped.append(f"{source} (validation errors)")
+        elif record.get("needs_review") and not args.include_review:
+            skipped.append(f"{source} (needs review)")
+        else:
+            invoices.append(Invoice.model_validate(record["invoice"]))
+    options = ExportOptions(company=args.company, delimiter=args.delimiter, tax_codes=tax_codes)
+    head, items = write_csv(invoices, args.csv_out, options)
+    for reason in skipped:
+        print(f"skipped {reason}", file=sys.stderr)
+    print(f"exported {len(invoices)} invoices to {head} and {items}", file=sys.stderr)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="invoice-agent",
@@ -144,6 +185,27 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--min-field-accuracy", type=float, help="gate: overall field accuracy")
     ev.add_argument("--min-clean-exact", type=float, help="gate: exact-match rate on clean set")
     ev.set_defaults(func=_cmd_eval)
+
+    exp = sub.add_parser(
+        "export-csv", help="turn extraction JSON records into IFS-style supplier invoice CSV"
+    )
+    exp.add_argument("path", help="folder of extraction JSON records (from extract --out)")
+    exp.add_argument("--csv-out", default="erp-export", help="folder for the two CSV files")
+    exp.add_argument("--company", default="10", help="IFS company id")
+    exp.add_argument("--delimiter", default=";")
+    exp.add_argument(
+        "--tax-code",
+        action="append",
+        default=[],
+        metavar="RATE=CODE",
+        help="map a VAT rate to an IFS tax code, e.g. 25.5=FI-STD (repeatable)",
+    )
+    exp.add_argument(
+        "--include-review",
+        action="store_true",
+        help="also export invoices flagged for human review",
+    )
+    exp.set_defaults(func=_cmd_export_csv)
 
     gen = sub.add_parser("generate", help="write fictional invoice PDFs with ground truth")
     gen.add_argument("out", help="output folder")
