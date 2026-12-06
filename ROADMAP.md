@@ -29,8 +29,20 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
   - [x] CI: lint + tests on Python 3.11/3.12
   - [x] Offline eval gate
 - [ ] README: architecture, metrics, quickstart
+  - [x] Architecture diagram and quickstart
+  - [x] Measured baseline numbers
+  - [ ] Problem statement, metric definitions and eval quickstart
 
 ## v0.3
 - [ ] Finnish invoice support (Y-tunnus, viitenumero, IBAN validation)
+  - [ ] Identifier module: Y-tunnus, FI/RF payment references and IBAN checksums
+  - [ ] Synthetic generator reuses the identifier module
+  - [ ] Validation layer flags invalid IBAN, VAT id and payment reference
+  - [ ] Regex baseline reads Finnish labels (Laskun nro, Viite, Maksettava, ...)
+  - [ ] Re-measure the baseline and document Finnish support in the README
 - [ ] Export to ERP-ready CSV (IFS supplier invoice import format)
+  - [ ] Export module: header + line rows in an IFS-style supplier invoice layout
+  - [ ] `invoice-agent export-csv` CLI command
 - [ ] Dockerfile
+  - [ ] Image for the CLI and the API, non-root
+  - [ ] CI: build the image and run an offline extraction inside it
