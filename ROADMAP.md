@@ -41,7 +41,7 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
   - [x] Regex baseline reads Finnish labels (Laskun nro, Viite, Maksettava, ...)
   - [x] Re-measure the baseline and document Finnish support in the README
 - [ ] Export to ERP-ready CSV (IFS supplier invoice import format)
-  - [ ] Export module: header + line rows in an IFS-style supplier invoice layout
+  - [x] Export module: header + line rows in an IFS-style supplier invoice layout
   - [ ] `invoice-agent export-csv` CLI command
 - [ ] Dockerfile
   - [ ] Image for the CLI and the API, non-root
