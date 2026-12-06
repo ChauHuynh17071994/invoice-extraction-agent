@@ -92,16 +92,18 @@ class RegexExtractor:
                     if nxt and ":" not in nxt:
                         data["buyer"]["address"] = nxt.strip()
                 break
-        data["invoice_number"] = _field(text, "Invoice number", "Invoice no", "Laskun numero")
+        data["invoice_number"] = _field(
+            text, "Invoice number", "Invoice no", "Laskun numero", "Laskun nro"
+        )
         for key, labels in (
-            ("issue_date", ("Invoice date", "Date", "Päiväys")),
-            ("due_date", ("Due date", "Eräpäivä")),
+            ("issue_date", ("Invoice date", "Date", "Päiväys", "Laskun pvm")),
+            ("due_date", ("Due date", "Eräpäivä", "Maksettava viimeistään")),
         ):
             raw = _field(text, *labels)
             if raw:
                 with contextlib.suppress(ValueError):
                     data[key] = parse_date(raw)
-        ref = _field(text, "Reference", "Viitenumero")
+        ref = _field(text, "Reference", "Viitenumero", "Viite")
         if ref and ref != "-":
             data["payment_reference"] = ref.replace(" ", "")
         iban = _field(text, "IBAN")
@@ -119,9 +121,9 @@ class RegexExtractor:
             if m
         ]
         for key, pattern in (
-            ("subtotal", r"Subtotal"),
-            ("vat_total", r"VAT"),
-            ("total", r"Total(?:\s+(?P<cur>[A-Z]{3}))?"),
+            ("subtotal", r"(?:Subtotal|Veroton yhteensä)"),
+            ("vat_total", r"(?:VAT|ALV yhteensä)"),
+            ("total", r"(?:Total|Maksettava)(?:\s+(?P<cur>[A-Z]{3}))?"),
         ):
             m = re.search(rf"^\s*{pattern}\s+(?P<v>{_MONEY})\s*$", text, re.MULTILINE)
             if m:

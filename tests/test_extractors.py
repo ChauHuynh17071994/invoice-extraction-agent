@@ -100,3 +100,48 @@ def test_parse_money_rejects_garbage(text):
 def test_parse_date_rejects_unknown_format():
     with pytest.raises(ValueError, match="unrecognised date"):
         parse_date("Nov 3rd")
+
+
+FINNISH_LABELS_TEXT = """
+LASKU
+Saimaa Freight Oy
+Satamatie 3, 53900 Lappeenranta
+VAT ID: FI22726507
+
+Laskun nro:                 F-2026-5201
+Laskun pvm:                 07.07.2026
+Maksettava viimeistään:     21.07.2026
+Viite:                      1234 4
+
+Description                          Qty     Unit price     VAT %     Amount
+Consulting, hour                     2       95,00          25.5      190,00
+
+Veroton yhteensä                190,00
+ALV yhteensä                     48,45
+Maksettava SEK                  238,45
+"""
+
+
+def test_baseline_reads_finnish_header_and_totals_labels():
+    inv = RegexExtractor().extract(FINNISH_LABELS_TEXT)
+    assert inv.invoice_number == "F-2026-5201"
+    assert inv.issue_date == date(2026, 7, 7)
+    assert inv.due_date == date(2026, 7, 21)
+    assert inv.payment_reference == "12344"
+    assert (inv.subtotal, inv.vat_total, inv.total) == (
+        Decimal("190.00"),
+        Decimal("48.45"),
+        Decimal("238.45"),
+    )
+    assert inv.currency == "SEK"
+
+
+def test_baseline_recovers_every_finnish_labelled_hard_invoice(tmp_path):
+    from invoice_agent.metrics import score_invoice
+    from invoice_agent.synth import eval_set
+
+    finnish = [i for i in eval_set() if i.labels.get("number") == "Laskun nro"]
+    assert finnish
+    for item in finnish:
+        text = pdf_to_text(render_pdf(item, tmp_path / f"{item.id}.pdf")).text
+        assert score_invoice(item.id, RegexExtractor().extract(text), item.invoice).exact, item.id
