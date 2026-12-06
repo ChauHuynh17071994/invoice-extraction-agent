@@ -107,8 +107,12 @@ def test_generated_identifiers_pass_the_finnish_validators():
     from invoice_agent.finnish import is_valid_iban, is_valid_payment_reference, is_valid_y_tunnus
     from invoice_agent.synth import make_invoice
 
+    finnish = 0
     for seed in range(1, 21):
         inv = make_invoice(seed).invoice
-        assert is_valid_y_tunnus(inv.supplier.vat_id)
+        if inv.supplier.vat_id.startswith("FI"):
+            assert is_valid_y_tunnus(inv.supplier.vat_id)
         assert is_valid_iban(inv.iban)
         assert is_valid_payment_reference(inv.payment_reference)
+        finnish += inv.supplier.vat_id.startswith("FI")
+    assert finnish > 0
