@@ -49,3 +49,33 @@ jobs:
         with:
           name: eval-report
           path: reports/
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    env:
+      IMAGE: invoice-agent:ci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t "$IMAGE" .
+      - name: Runs as a non-root user
+        run: test "$(docker run --rm "$IMAGE" id -u)" = 10001
+      - name: Offline extraction with the CLI inside the image
+        run: |
+          docker run --rm "$IMAGE" sh -c '
+            invoice-agent generate /data/in --count 3 &&
+            invoice-agent extract /data/in --out /data/out &&
+            invoice-agent export-csv /data/out --csv-out /data/erp &&
+            test "$(wc -l < /data/erp/supplier_invoices.csv)" = 4'
+      - name: API answers /health and POST /extract
+        run: |
+          docker run -d --name api -p 8000:8000 "$IMAGE"
+          for i in $(seq 1 20); do curl -fs http://127.0.0.1:8000/health && break; sleep 1; done
+          docker exec api invoice-agent generate /data/one --count 1
+          docker cp api:/data/one/inv-001.pdf inv.pdf
+          curl -fs -F file=@inv.pdf http://127.0.0.1:8000/extract | tee out.json
+          python3 -c "import json; r = json.load(open('out.json')); assert r['ok'], r"
+      - name: Container logs
+        if: always()
+        run: docker logs api || true
