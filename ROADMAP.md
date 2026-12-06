@@ -44,5 +44,5 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
   - [x] Export module: header + line rows in an IFS-style supplier invoice layout
   - [x] `invoice-agent export-csv` CLI command
 - [ ] Dockerfile
-  - [ ] Image for the CLI and the API, non-root
+  - [x] Image for the CLI and the API, non-root
   - [ ] CI: build the image and run an offline extraction inside it
