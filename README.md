@@ -16,11 +16,32 @@ v0.1 (extraction pipeline) is complete; v0.2 (evaluation) is in progress: eval s
 - **Extractors**
   - `regex-baseline`: offline rule-based extractor, no API key, used in CI and as the floor to beat.
   - `claude`: Anthropic Messages API with one forced tool, `record_invoice`, whose input schema is the `Invoice` JSON schema.
-- **Validation**: line `qty x unit_price = amount`, `sum(lines) = subtotal`, per-line VAT = `vat_total`, `subtotal + VAT = total`, due date after issue date, no future dates. Every problem is reported, not just the first.
+- **Validation**: line `qty x unit_price = amount`, `sum(lines) = subtotal`, per-line VAT = `vat_total`, `subtotal + VAT = total`, due date after issue date, no future dates, and IBAN / Finnish VAT id / payment reference check digits. Every problem is reported, not just the first.
 - **Self-correction**: schema or validation errors go back to Claude as an `is_error` tool result in the same conversation; at most 2 retries, then the best attempt is returned with its remaining issues.
 - **Confidence and review queue**: each field scores 1.0 when its value is found in the PDF text and passes the checks, 0.5 when it cannot be found (possible hallucination), 0.2 when a check fails on it. Invoices with any field below 0.7 are appended to a JSONL review queue.
 - **CLI** and **FastAPI** (`POST /extract`) on top of the same service function.
 - **Synthetic data**: seeded fictional Finnish/Nordic invoices rendered to PDF with ground-truth JSON (valid IBAN, Y-tunnus and reference check digits).
+
+## Finnish invoices
+
+Finnish supplier invoices carry identifiers with check digits, so a misread digit can be caught before the invoice reaches the ERP. `invoice_agent.finnish` implements them and the validation layer uses them:
+
+| identifier | printed as | check |
+|---|---|---|
+| Y-tunnus / VAT id | `0737546-2` / `FI07375462` | mod-11 check digit (weights 7, 9, 10, 5, 8, 4, 2) |
+| viitenumero | `12344` (often in groups of five) | 7-3-1 weighted check digit |
+| RF creditor reference | `RF18 5390 0754 7034` | ISO 11649, mod-97 |
+| IBAN | `FI21 1234 5600 0007 85` | ISO 13616 mod-97 plus the country length (FI = 18) |
+
+A failed checksum is a validation **error** on that field, so the Claude extractor gets it back in the self-correction retry and the field's confidence drops to 0.2 (review queue). Free-text references on foreign invoices and non-Finnish VAT ids are not checked. The regex baseline also reads the Finnish labels `Laskun nro`, `Laskun pvm`, `Maksettava viimeistään`, `Viite`, `Veroton yhteensä`, `ALV yhteensä` and `Maksettava`.
+
+```python
+from invoice_agent.finnish import is_valid_iban, is_valid_y_tunnus, make_rf_reference
+
+is_valid_y_tunnus("0737546-2")  # True
+is_valid_iban("FI21 1234 5600 0007 85")  # True
+make_rf_reference("12344")  # 'RF0812344'
+```
 
 ## Architecture
 
@@ -88,18 +109,18 @@ A failed extraction scores every field as wrong, so the numbers punish an extrac
 
 Eval set: 30 seeded fictional invoices (`invoice-agent generate out/ --eval-set`), 15 **clean** (standard labels and layout) and 15 **hard** (other English/Finnish label wording, missing buyer / due date / reference, SEK/NOK/USD, totals block on the left, `1.234,50` numbers). Metrics: field exact match (money within 0.01) over 12 header fields, line-item F1 matched on description + amount, and exact-match rate for whole invoices.
 
-Measured with `invoice-agent eval` (offline, 2026-12-05):
+Measured with `invoice-agent eval` (offline, 2026-12-06, after the regex baseline learned the Finnish labels):
 
 | extractor | set | extraction rate | exact match | field accuracy | line-item F1 |
 |---|---|---|---|---|---|
 | regex baseline | clean (15) | 100.0% | 100.0% | 100.0% | 100.0% |
-| regex baseline | hard (15) | 0.0% | 0.0% | 0.0% | 0.0% |
-| regex baseline | all (30) | 50.0% | 50.0% | 50.0% | 50.0% |
+| regex baseline | hard (15) | 46.7% | 46.7% | 46.7% | 46.7% |
+| regex baseline | all (30) | 73.3% | 73.3% | 73.3% | 73.3% |
 | Claude | all (30) | not run yet: needs `ANTHROPIC_API_KEY` | | | |
 
-The rule baseline is all-or-nothing: on the hard variants its patterns miss the invoice number, dates or totals, the schema check fails and nothing is returned. That gap is what the Claude extractor is for; its numbers will be added here only after a real run (`invoice-agent eval --extractor claude`).
+Before the Finnish labels were added (2026-12-05) the baseline scored 0.0% on the hard set and 50.0% overall. The 7 hard invoices it now recovers are exactly the ones printed with Finnish labels (`Laskun nro`, `Viite`, `Maksettava`, ...); the other 8 use alternative English wording (`Bill no.`, `Amount due`, `Grand total`) that the rules deliberately do not chase. The rule baseline is all-or-nothing: when a pattern misses the invoice number, a date or a total, the schema check fails and nothing is returned. That gap is what the Claude extractor is for; its numbers will be added here only after a real run (`invoice-agent eval --extractor claude`).
 
-CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 50% (the measured baseline).
+CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 70% (just under the measured baseline).
 
 ## License
 
