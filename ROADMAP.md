@@ -46,3 +46,21 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
 - [x] Dockerfile
   - [x] Image for the CLI and the API, non-root
   - [x] CI: build the image and run an offline extraction inside it
+
+## v0.4 — safe unattended runs
+Things that go wrong when the pipeline runs over a folder of real supplier PDFs with nobody watching.
+- [ ] Batch robustness: a corrupt or scanned PDF becomes a failed record instead of aborting the folder
+- [ ] Grounding compares whole numbers, so `99.00` is no longer "found" inside `199.00`
+- [ ] CSV export neutralises spreadsheet formulas in supplier-controlled text
+- [ ] Duplicate invoices (same supplier + invoice number) are held back from the ERP export
+- [ ] Claude prompt treats the invoice text as data (injected instructions, fake closing tags)
+- [ ] Measure the review queue: inject known extraction errors and report how many get flagged
+  - [ ] Seeded fault injection into correct extractions
+  - [ ] `invoice-agent eval-review` with detection rate per fault, false alarms and a gate
+  - [ ] CI gate + measured table in the README, including what is *not* caught
+- [ ] Credit notes (hyvityslasku)
+  - [ ] Schema and validation: document type, sign rules
+  - [ ] Synthetic credit notes and the regex baseline
+  - [ ] Document type in the ERP export
+- [ ] `invoice-agent review`: list the queue, approve or correct an invoice, export the result
+- [ ] Multi-page invoice coverage
