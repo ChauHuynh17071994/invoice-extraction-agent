@@ -125,6 +125,25 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+def _cmd_eval_review(args: argparse.Namespace) -> int:
+    from .evaluate_review import held_out, run_review_eval, to_markdown, write_report
+
+    report = run_review_eval(held_out(args.held_out) if args.held_out else None)
+    json_path, md_path = write_report(report, args.out)
+    print(to_markdown(report))
+    print(f"reports: {json_path}, {md_path}", file=sys.stderr)
+    failures = []
+    if args.min_detection is not None and report["detection_rate"] < args.min_detection:
+        failures.append(f"detection rate {report['detection_rate']:.3f} < {args.min_detection}")
+    if args.max_false_alarms is not None and report["false_alarm_rate"] > args.max_false_alarms:
+        failures.append(
+            f"false alarm rate {report['false_alarm_rate']:.3f} > {args.max_false_alarms}"
+        )
+    for failure in failures:
+        print(f"GATE FAILED: {failure}", file=sys.stderr)
+    return 1 if failures else 0
+
+
 def load_records(target: Path) -> list[dict[str, Any]]:
     """Extraction records written by ``extract --out`` (a folder or single JSON files)."""
     paths = sorted(target.glob("*.json")) if target.is_dir() else [target]
@@ -196,6 +215,17 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--min-field-accuracy", type=float, help="gate: overall field accuracy")
     ev.add_argument("--min-clean-exact", type=float, help="gate: exact-match rate on clean set")
     ev.set_defaults(func=_cmd_eval)
+
+    rev = sub.add_parser(
+        "eval-review", help="inject known errors and measure how many the review queue catches"
+    )
+    rev.add_argument("--out", default="reports", help="folder for JSON + markdown reports")
+    rev.add_argument(
+        "--held-out", type=int, metavar="N", help="use N invoices outside the eval set instead"
+    )
+    rev.add_argument("--min-detection", type=float, help="gate: share of errors flagged")
+    rev.add_argument("--max-false-alarms", type=float, help="gate: share of good invoices flagged")
+    rev.set_defaults(func=_cmd_eval_review)
 
     exp = sub.add_parser(
         "export-csv", help="turn extraction JSON records into IFS-style supplier invoice CSV"
