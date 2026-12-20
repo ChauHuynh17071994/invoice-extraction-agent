@@ -62,7 +62,7 @@ Things that go wrong when the pipeline runs over a folder of real supplier PDFs 
   - [x] Add errors the checks are not designed for (right value, wrong place)
   - [x] CI gate + measured table in the README, including what is *not* caught
 - [ ] Credit notes (hyvityslasku)
-  - [ ] Schema and validation: document type, sign rules
+  - [x] Schema and validation: document type, sign rules
   - [ ] Synthetic credit notes and the regex baseline
   - [ ] Document type in the ERP export
 - [ ] `invoice-agent review`: list the queue, approve or correct an invoice, export the result

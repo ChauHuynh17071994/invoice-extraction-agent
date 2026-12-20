@@ -50,7 +50,7 @@ def test_json_dict_keeps_money_exact():
         {"currency": "EURO"},
         {"line_items": []},
         {"invoice_number": ""},
-        {"vat_total": "-1"},
+        {"document_type": "receipt"},
         {"unexpected": "field"},
         {"issue_date": "02/11/2026"},
     ],

@@ -11,6 +11,7 @@ Checks:
 - ``sum(per-line VAT) == vat_total`` (lines with mixed rates are rounded per line,
   so a few cents of slack are allowed)
 - ``subtotal + vat_total == total``
+- signs: an invoice total is not negative, a credit note total is not positive
 - dates: due date not before issue date, issue date not in the future, and not
   absurdly old
 - identifiers: IBAN mod-97 checksum, Finnish VAT ids (``FI`` + Y-tunnus) and
@@ -92,6 +93,16 @@ def validate_invoice(
                 f"but total is {invoice.total}",
             )
         )
+
+    is_credit = invoice.document_type == "credit_note"
+    for name in ("vat_total", "total"):
+        value = getattr(invoice, name)
+        if is_credit and value > 0:
+            issues.append(Issue(name, f"credit note with a positive {name} {value}"))
+        elif not is_credit and value < 0:
+            issues.append(
+                Issue(name, f"invoice with a negative {name} {value}; is it a credit note?")
+            )
 
     today = today or date.today()
     if invoice.due_date and invoice.due_date < invoice.issue_date:

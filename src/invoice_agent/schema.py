@@ -4,6 +4,10 @@ Money is ``Decimal`` so totals can be checked exactly (no float drift). The
 schema only checks shape and per-field sanity; cross-field arithmetic
 (lines -> subtotal -> VAT -> total) lives in the validation layer so it can
 report every mismatch instead of failing on the first.
+
+Credit notes carry negative line amounts and totals (positive quantity, negative
+unit price), so summing exported documents gives the net amount owed. Which
+signs are allowed depends on ``document_type`` and is checked in validation.
 """
 
 from __future__ import annotations
@@ -11,6 +15,7 @@ from __future__ import annotations
 import re
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -50,6 +55,8 @@ class LineItem(_Model):
 
 
 class Invoice(_Model):
+    document_type: Literal["invoice", "credit_note"] = "invoice"
+    """``credit_note`` (hyvityslasku) when the document gives money back."""
     supplier: Party
     buyer: Party | None = None
     invoice_number: str = Field(min_length=1)
@@ -59,7 +66,7 @@ class Invoice(_Model):
     line_items: list[LineItem] = Field(min_length=1)
     subtotal: Decimal
     """Sum of net line amounts."""
-    vat_total: Decimal = Field(ge=0)
+    vat_total: Decimal
     total: Decimal
     """Amount payable including VAT."""
     payment_reference: str | None = None

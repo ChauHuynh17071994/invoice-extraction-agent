@@ -108,3 +108,31 @@ def test_invoice_number_equal_to_the_reference_is_a_warning_not_an_error():
     issues = validate_invoice(inv, today=date(2026, 12, 31))
     assert [(i.field, i.severity) for i in issues] == [("invoice_number", "warning")]
     assert errors(issues) == []
+
+
+def _credit(seed=5):
+    inv = make_invoice(seed).invoice
+    lines = [
+        line.model_copy(update={"unit_price": -line.unit_price, "amount": -line.amount})
+        for line in inv.line_items
+    ]
+    return inv.model_copy(
+        update={
+            "document_type": "credit_note",
+            "line_items": lines,
+            "subtotal": -inv.subtotal,
+            "vat_total": -inv.vat_total,
+            "total": -inv.total,
+        }
+    )
+
+
+def test_credit_note_with_negative_amounts_is_valid():
+    assert validate_invoice(_credit(), today=TODAY) == []
+
+
+def test_sign_must_match_the_document_type():
+    as_invoice = _credit().model_copy(update={"document_type": "invoice"})
+    assert {i.field for i in validate_invoice(as_invoice, today=TODAY)} == {"vat_total", "total"}
+    as_credit = _changed(document_type="credit_note")
+    assert {i.field for i in validate_invoice(as_credit, today=TODAY)} == {"vat_total", "total"}
