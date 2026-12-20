@@ -34,3 +34,21 @@ def test_same_number_from_another_supplier_is_not_a_duplicate():
     other = _with(a, supplier=_with(a.supplier, vat_id="SE556677889901"))
     assert seen.check(a, "a.pdf") is None
     assert seen.check(other, "other.pdf") is None
+
+
+def test_ledger_remembers_between_runs_once_saved(tmp_path):
+    ledger = tmp_path / "state" / "ledger.jsonl"
+    a, b = make_invoice(1).invoice, make_invoice(2).invoice
+
+    crashed = DuplicateFilter(ledger)
+    crashed.check(a, "a.pdf")  # export failed, save() never called
+    first = DuplicateFilter(ledger)
+    assert first.check(a, "a.pdf") is None
+    first.save()
+    first.save()  # idempotent
+
+    second = DuplicateFilter(ledger)
+    assert second.check(a, "a-resent.pdf") == "a.pdf"
+    assert second.check(b, "b.pdf") is None
+    second.save()
+    assert len(ledger.read_text(encoding="utf-8").splitlines()) == 2

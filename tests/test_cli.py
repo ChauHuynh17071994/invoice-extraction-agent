@@ -146,3 +146,13 @@ def test_export_csv_holds_back_duplicates(tmp_path, capsys):
     err = capsys.readouterr().err
     assert "skipped resent.pdf (duplicate of inv-001.pdf)" in err
     assert "exported 2 invoices" in err
+
+
+def test_export_csv_ledger_skips_invoices_from_an_earlier_run(tmp_path, capsys):
+    _extract_to(tmp_path, count=2)
+    argv = ["export-csv", str(tmp_path / "out"), "--ledger", str(tmp_path / "ledger.jsonl")]
+    main([*argv, "--csv-out", str(tmp_path / "monday")])
+    assert "exported 2 invoices" in capsys.readouterr().err
+    main([*argv, "--csv-out", str(tmp_path / "tuesday")])
+    err = capsys.readouterr().err
+    assert "exported 0 invoices" in err and "duplicate of inv-001.pdf" in err

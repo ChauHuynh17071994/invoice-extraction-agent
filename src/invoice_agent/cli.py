@@ -147,7 +147,7 @@ def _cmd_export_csv(args: argparse.Namespace) -> int:
             print(f"error: --tax-code expects RATE=CODE, got {pair!r}", file=sys.stderr)
             return 2
         tax_codes[rate] = code
-    invoices, skipped, seen = [], [], DuplicateFilter()
+    invoices, skipped, seen = [], [], DuplicateFilter(args.ledger)
     for record in load_records(target):
         source = record.get("source", "?")
         if "invoice" not in record:
@@ -164,6 +164,7 @@ def _cmd_export_csv(args: argparse.Namespace) -> int:
                 invoices.append(invoice)
     options = ExportOptions(company=args.company, delimiter=args.delimiter, tax_codes=tax_codes)
     head, items = write_csv(invoices, args.csv_out, options)
+    seen.save()
     for reason in skipped:
         print(f"skipped {reason}", file=sys.stderr)
     print(f"exported {len(invoices)} invoices to {head} and {items}", file=sys.stderr)
@@ -201,6 +202,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     exp.add_argument("path", help="folder of extraction JSON records (from extract --out)")
     exp.add_argument("--csv-out", default="erp-export", help="folder for the two CSV files")
+    exp.add_argument(
+        "--ledger", help="JSONL file of exported invoices; skips ones exported by an earlier run"
+    )
     exp.add_argument("--company", default="10", help="IFS company id")
     exp.add_argument("--delimiter", default=";")
     exp.add_argument(
