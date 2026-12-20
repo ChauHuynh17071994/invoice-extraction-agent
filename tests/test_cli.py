@@ -132,3 +132,17 @@ def test_unreadable_pdfs_fail_alone_and_the_rest_of_the_folder_is_extracted(tmp_
     assert "not a readable PDF" in records["a-corrupt"]["error"]
     assert "no extractable text" in records["b-scan"]["error"]
     assert records[item.id]["ok"] is True
+
+
+def test_export_csv_holds_back_duplicates(tmp_path, capsys):
+    _extract_to(tmp_path, count=2)
+    out = tmp_path / "out"
+    record = json.loads((out / "inv-001.json").read_text(encoding="utf-8"))
+    record["source"] = "resent.pdf"
+    (out / "resent.json").write_text(json.dumps(record), encoding="utf-8")
+
+    assert main(["export-csv", str(out), "--csv-out", str(tmp_path / "erp")]) == 0
+
+    err = capsys.readouterr().err
+    assert "skipped resent.pdf (duplicate of inv-001.pdf)" in err
+    assert "exported 2 invoices" in err

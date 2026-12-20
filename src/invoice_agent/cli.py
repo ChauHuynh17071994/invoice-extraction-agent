@@ -132,6 +132,7 @@ def load_records(target: Path) -> list[dict[str, Any]]:
 
 
 def _cmd_export_csv(args: argparse.Namespace) -> int:
+    from .duplicates import DuplicateFilter
     from .export import ExportOptions, write_csv
     from .schema import Invoice
 
@@ -146,7 +147,7 @@ def _cmd_export_csv(args: argparse.Namespace) -> int:
             print(f"error: --tax-code expects RATE=CODE, got {pair!r}", file=sys.stderr)
             return 2
         tax_codes[rate] = code
-    invoices, skipped = [], []
+    invoices, skipped, seen = [], [], DuplicateFilter()
     for record in load_records(target):
         source = record.get("source", "?")
         if "invoice" not in record:
@@ -156,7 +157,11 @@ def _cmd_export_csv(args: argparse.Namespace) -> int:
         elif record.get("needs_review") and not args.include_review:
             skipped.append(f"{source} (needs review)")
         else:
-            invoices.append(Invoice.model_validate(record["invoice"]))
+            invoice = Invoice.model_validate(record["invoice"])
+            if first := seen.check(invoice, source):
+                skipped.append(f"{source} (duplicate of {first})")
+            else:
+                invoices.append(invoice)
     options = ExportOptions(company=args.company, delimiter=args.delimiter, tax_codes=tax_codes)
     head, items = write_csv(invoices, args.csv_out, options)
     for reason in skipped:
