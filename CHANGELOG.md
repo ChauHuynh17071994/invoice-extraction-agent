@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.0 — 2026-12-20
+
+Safe unattended runs (roadmap v0.4).
+
+### Added
+- `invoice-agent eval-review`: injects 18 kinds of known extraction errors and measures how many reach the review queue (383 of 431 on the eval set, 2519 of 2841 on 200 held-out invoices, no false alarms); CI gate.
+- `invoice-agent review list | approve | reject` with field corrections, re-validation and a decision log.
+- Credit notes: `document_type`, sign rules, synthetic generator (`generate --credit-notes`), baseline support and a `document_type` column in the ERP export.
+- Duplicate detection in `export-csv`, across runs with `--ledger`.
+
+### Fixed
+- One corrupt, scanned or password-protected PDF no longer aborts a folder run.
+- Grounding matches whole tokens, so `99.00` is no longer found inside `199.00`.
+- A lost currency, invented buyer, lost due date, swapped quantity/price and a payment reference used as invoice number now lower the confidence.
+- Supplier text cannot start a spreadsheet formula in the CSV files.
+- Invoice text cannot close its own data section in the Claude prompt.
+- A Claude answer cut off at the output limit is an error instead of an invoice with missing lines; limit raised from 4096 to 16000 tokens.
+
+### Changed
+- `vat_total` may be negative in the schema; the sign is checked against `document_type` in validation.
+- `supplier_invoices.csv` has a new `document_type` column after `supplier_name`; update import templates.
+
 ## 0.2.0 — 2026-12-06
 
 Finnish invoice support, ERP export and Docker (roadmap v0.3).
