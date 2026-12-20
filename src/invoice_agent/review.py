@@ -30,6 +30,7 @@ REVIEW_THRESHOLD = 0.7
 SCALAR_FIELDS = (
     "supplier.name",
     "supplier.vat_id",
+    "buyer.name",
     "invoice_number",
     "issue_date",
     "due_date",
@@ -43,12 +44,18 @@ SCALAR_FIELDS = (
 _DATE_FORMATS = ("%Y-%m-%d", "%d.%m.%Y", "%d %b %Y", "%d/%m/%Y")
 
 
+# Currencies a Finnish company is likely to be invoiced in, besides the EUR default.
+_OTHER_CURRENCY = re.compile(r"\b(?:SEK|NOK|DKK|ISK|USD|GBP|CHF|PLN|CZK|HUF|JPY|CNY|CAD|AUD)\b")
+
+
 def _compact(text: str) -> str:
     return re.sub(r"\s+", "", text).lower()
 
 
 def _money_forms(value: Decimal) -> set[str]:
-    classic = f"{value:,.2f}"
+    # Unit prices can have more than two decimals (0.125 per sheet).
+    decimals = max(2, -value.normalize().as_tuple().exponent)
+    classic = f"{value:,.{decimals}f}"
     return {
         classic,
         classic.replace(",", ""),
@@ -98,11 +105,14 @@ def field_confidence(result: ExtractionResult, text: str) -> dict[str, float]:
         if value is None:
             continue
         if path == "currency" and value == "EUR" and not is_grounded(value, text):
-            scores[path] = 1.0  # schema default; most invoices here are in EUR
+            # EUR is the schema default and often not printed, unless another currency is.
+            scores[path] = 0.5 if _OTHER_CURRENCY.search(text) else 1.0
             continue
         scores[path] = 1.0 if is_grounded(value, text) else 0.5
     for i, line in enumerate(inv.line_items):
-        grounded = all(is_grounded(v, text) for v in (line.description, line.amount))
+        grounded = all(
+            is_grounded(v, text) for v in (line.description, line.unit_price, line.amount)
+        )
         scores[f"line_items.{i}"] = 1.0 if grounded else 0.5
     for issue in result.issues:
         key = issue.field

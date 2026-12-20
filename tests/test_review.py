@@ -67,3 +67,30 @@ def test_triage_queues_only_low_confidence_invoices(tmp_path):
     assert entry["source"] == "bad.pdf"
     assert entry["low_confidence"] == ["invoice_number"]
     assert entry["invoice"]["invoice_number"] == "MADE-UP-1"
+
+
+def test_eur_default_is_doubted_when_another_currency_is_printed():
+    inv = make_invoice(7).invoice
+    assert field_confidence(_result(inv), "Total 10.00")["currency"] == 1.0
+    assert field_confidence(_result(inv), "Total SEK 10.00")["currency"] == 0.5
+    assert field_confidence(_result(inv), "Total EUR 10.00 (110.00 SEK)")["currency"] == 1.0
+
+
+def test_invented_buyer_and_swapped_quantity_and_price_are_doubted(tmp_path):
+    item, text = _text(tmp_path, 7)
+    line = item.invoice.line_items[0]
+    swapped = line.model_copy(update={"quantity": line.unit_price, "unit_price": line.quantity})
+    inv = item.invoice.model_copy(
+        update={
+            "buyer": item.invoice.buyer.model_copy(update={"name": "Someone Else Oy"}),
+            "line_items": [swapped, *item.invoice.line_items[1:]],
+        }
+    )
+    scores = field_confidence(_result(inv), text)
+    assert scores["buyer.name"] == 0.5
+    assert scores["line_items.0"] == 0.5
+
+
+def test_unit_prices_with_more_than_two_decimals_are_grounded():
+    assert is_grounded(Decimal("0.125"), "Screws  1000  0,125  25.5  125,00")
+    assert is_grounded(Decimal("45.500"), "Wrench  1  45.50")
