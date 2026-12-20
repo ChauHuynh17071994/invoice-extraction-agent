@@ -94,3 +94,11 @@ def test_invented_buyer_and_swapped_quantity_and_price_are_doubted(tmp_path):
 def test_unit_prices_with_more_than_two_decimals_are_grounded():
     assert is_grounded(Decimal("0.125"), "Screws  1000  0,125  25.5  125,00")
     assert is_grounded(Decimal("45.500"), "Wrench  1  45.50")
+
+
+def test_missing_due_date_is_doubted_only_when_a_later_date_is_printed():
+    inv = make_invoice(7).invoice.model_copy(update={"due_date": None})
+    issued = inv.issue_date.strftime("%d.%m.%Y")
+    assert "due_date" not in field_confidence(_result(inv), f"Laskun pvm: {issued}")
+    assert "due_date" not in field_confidence(_result(inv), f"Dated {issued}, code 99.99.2026")
+    assert field_confidence(_result(inv), f"{issued} Eräpäivä 31.12.2026")["due_date"] == 0.5

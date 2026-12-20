@@ -134,6 +134,15 @@ def identifier_issues(invoice: Invoice) -> list[Issue]:
         issues.append(
             Issue("payment_reference", f"payment reference {ref} has a wrong check digit")
         )
+    if ref and ref.replace(" ", "") == invoice.invoice_number.replace(" ", ""):
+        # Rare but legal, so a warning: a person checks it, Claude is not asked to change it.
+        issues.append(
+            Issue(
+                "invoice_number",
+                f"invoice number {invoice.invoice_number} is identical to the payment reference",
+                severity="warning",
+            )
+        )
     return issues
 
 

@@ -100,3 +100,11 @@ def test_rf_reference_is_checked():
     assert identifier_issues(inv.model_copy(update={"payment_reference": "RF18539007547034"})) == []
     bad = inv.model_copy(update={"payment_reference": "RF19539007547034"})
     assert [i.field for i in identifier_issues(bad)] == ["payment_reference"]
+
+
+def test_invoice_number_equal_to_the_reference_is_a_warning_not_an_error():
+    inv = make_invoice(2).invoice
+    inv = inv.model_copy(update={"invoice_number": inv.payment_reference})
+    issues = validate_invoice(inv, today=date(2026, 12, 31))
+    assert [(i.field, i.severity) for i in issues] == [("invoice_number", "warning")]
+    assert errors(issues) == []

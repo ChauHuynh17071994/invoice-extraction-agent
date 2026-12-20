@@ -5,7 +5,7 @@ Confidence is a transparent heuristic, not a model probability:
 - 1.0  the value is found in the source text (in any common print format) and no
        check failed on it
 - 0.5  the value cannot be found in the source text (possible hallucination or
-       OCR-style misread)
+       OCR-style misread), or it is missing although the page suggests it is there
 - 0.6  a warning-level check touched the field
 - 0.2  an error-level check failed on the field
 
@@ -23,6 +23,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from .extractors import parse_date
 from .pipeline import ExtractionResult
 from .schema import Invoice
 
@@ -40,6 +41,9 @@ SCALAR_FIELDS = (
     "total",
     "payment_reference",
     "iban",
+)
+_PRINTED_DATE = re.compile(
+    r"(?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{4}|\d{1,2} [A-Z][a-z]{2} \d{4})(?!\d)"
 )
 _DATE_FORMATS = ("%Y-%m-%d", "%d.%m.%Y", "%d %b %Y", "%d/%m/%Y")
 
@@ -90,6 +94,16 @@ def is_grounded(value: Any, text: str) -> bool:
     return any(_compact(form) and _whole_token(form).search(text) for form in _forms(value))
 
 
+def _has_later_date(issued: date, text: str) -> bool:
+    for found in _PRINTED_DATE.findall(text):
+        try:
+            if parse_date(found) > issued:
+                return True
+        except ValueError:  # 99.99.2026 and the like
+            continue
+    return False
+
+
 def _get(invoice: Invoice, path: str) -> Any:
     obj: Any = invoice
     for part in path.split("."):
@@ -109,6 +123,8 @@ def field_confidence(result: ExtractionResult, text: str) -> dict[str, float]:
             scores[path] = 0.5 if _OTHER_CURRENCY.search(text) else 1.0
             continue
         scores[path] = 1.0 if is_grounded(value, text) else 0.5
+    if inv.due_date is None and _has_later_date(inv.issue_date, text):
+        scores["due_date"] = 0.5  # no due date extracted, yet the page shows a later date
     for i, line in enumerate(inv.line_items):
         grounded = all(
             is_grounded(v, text) for v in (line.description, line.unit_price, line.amount)
