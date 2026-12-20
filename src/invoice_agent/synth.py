@@ -208,6 +208,49 @@ def make_hard_invoice(seed: int) -> SyntheticInvoice:
     )
 
 
+def make_credit_note(seed: int) -> SyntheticInvoice:
+    """``make_invoice(seed)`` turned into a credit note: negative amounts, no due date.
+
+    Kept out of ``eval_set`` so its published numbers stay comparable.
+    """
+    base = make_invoice(seed)
+    inv = base.invoice
+    lines = [
+        line.model_copy(update={"unit_price": -line.unit_price, "amount": -line.amount})
+        for line in inv.line_items
+    ]
+    credit = inv.model_copy(
+        update={
+            "document_type": "credit_note",
+            "invoice_number": f"CN-{inv.invoice_number}",
+            "due_date": None,
+            "line_items": lines,
+            "subtotal": -inv.subtotal,
+            "vat_total": -inv.vat_total,
+            "total": -inv.total,
+        }
+    )
+    finnish = base.layout == "compact"
+    labels = DEFAULT_LABELS | {
+        "number": "Hyvityslaskun nro" if finnish else "Credit note number",
+        "date": "Päiväys" if finnish else "Date",
+    }
+    return SyntheticInvoice(
+        id=f"credit-{seed:03d}",
+        invoice=credit,
+        layout=base.layout,
+        date_format=base.date_format,
+        variant="credit",
+        labels=labels,
+    )
+
+
+def _title(item: SyntheticInvoice) -> str:
+    if item.invoice.document_type == "credit_note":
+        return "CREDIT NOTE" if item.layout == "classic" else "HYVITYSLASKU / CREDIT NOTE"
+    return "INVOICE" if item.layout == "classic" else "LASKU / INVOICE"
+
+
 def _fmt_money(value: Decimal, layout: str, style: str | None = None) -> str:
     """Classic layout prints 1,234.50; compact prints the Finnish style 1 234,50."""
     text = f"{value:,.2f}"
@@ -229,7 +272,7 @@ def render_pdf(item: SyntheticInvoice, path: str | Path) -> Path:
     pdf.cell(
         0,
         10,
-        "INVOICE" if layout == "classic" else "LASKU / INVOICE",
+        _title(item),
         new_x="LMARGIN",
         new_y="NEXT",
     )
@@ -256,8 +299,8 @@ def render_pdf(item: SyntheticInvoice, path: str | Path) -> Path:
         (labels["ref"], inv.payment_reference or "-"),
     ]
     for label, value in meta:
-        if item.variant == "hard" and value == "-":
-            continue  # hard variants omit missing fields instead of printing "-"
+        if item.variant != "clean" and value == "-":
+            continue  # only clean invoices print "-" for a missing field
         pdf.cell(50, 5, f"{label}:")
         pdf.cell(0, 5, value, new_x="LMARGIN", new_y="NEXT")
     pdf.ln(4)

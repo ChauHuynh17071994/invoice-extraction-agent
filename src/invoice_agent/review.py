@@ -23,7 +23,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from .extractors import parse_date
+from .extractors import CREDIT_NOTE, parse_date
 from .pipeline import ExtractionResult
 from .schema import Invoice
 
@@ -71,7 +71,8 @@ def _money_forms(value: Decimal) -> set[str]:
 
 def _forms(value: Any) -> set[str]:
     if isinstance(value, Decimal):
-        return _money_forms(value)
+        # Credit notes are recorded as negative but often printed without the minus sign.
+        return _money_forms(value) | _money_forms(abs(value))
     if isinstance(value, date):
         return {value.strftime(fmt) for fmt in _DATE_FORMATS}
     return {str(value)}
@@ -123,6 +124,8 @@ def field_confidence(result: ExtractionResult, text: str) -> dict[str, float]:
             scores[path] = 0.5 if _OTHER_CURRENCY.search(text) else 1.0
             continue
         scores[path] = 1.0 if is_grounded(value, text) else 0.5
+    if (inv.document_type == "credit_note") != bool(CREDIT_NOTE.search(text)):
+        scores["document_type"] = 0.5  # paying a credit note is the costliest mix-up of all
     if inv.due_date is None and _has_later_date(inv.issue_date, text):
         scores["due_date"] = 0.5  # no due date extracted, yet the page shows a later date
     for i, line in enumerate(inv.line_items):

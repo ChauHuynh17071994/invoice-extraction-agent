@@ -69,6 +69,12 @@ _LINE = re.compile(
 )
 
 
+CREDIT_NOTE = re.compile(
+    r"\b(?:credit note|credit memo|hyvityslasku|kreditnota|kreditfaktura)", re.I
+)
+"""Wording that marks a document as a credit note (English, Finnish, Swedish)."""
+
+
 class RegexExtractor:
     """Rule-based baseline for invoices whose text came from layout-mode extraction."""
 
@@ -77,6 +83,8 @@ class RegexExtractor:
     def extract(self, text: str) -> Invoice:
         lines = [line for line in text.splitlines() if line.strip()]
         data: dict[str, Any] = {}
+        if lines and CREDIT_NOTE.search(lines[0]):
+            data["document_type"] = "credit_note"
         if len(lines) > 1:
             data["supplier"] = {"name": lines[1].strip()}
             if len(lines) > 2 and not re.match(r"\s*VAT", lines[2]):
@@ -93,7 +101,13 @@ class RegexExtractor:
                         data["buyer"]["address"] = nxt.strip()
                 break
         data["invoice_number"] = _field(
-            text, "Invoice number", "Invoice no", "Laskun numero", "Laskun nro"
+            text,
+            "Invoice number",
+            "Invoice no",
+            "Laskun numero",
+            "Laskun nro",
+            "Credit note number",
+            "Hyvityslaskun nro",
         )
         for key, labels in (
             ("issue_date", ("Invoice date", "Date", "Päiväys", "Laskun pvm")),

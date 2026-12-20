@@ -91,12 +91,13 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 
 
 def _cmd_generate(args: argparse.Namespace) -> int:
-    from .synth import eval_set, make_invoice, write_items
+    from .synth import eval_set, make_credit_note, make_invoice, write_items
 
     if args.eval_set:
         items = eval_set()
     else:
-        items = [make_invoice(s) for s in range(args.start_seed, args.start_seed + args.count)]
+        make = make_credit_note if args.credit_notes else make_invoice
+        items = [make(s) for s in range(args.start_seed, args.start_seed + args.count)]
     out = write_items(args.out, items)
     print(f"wrote {len(items)} invoices (PDF + ground-truth JSON) to {out}", file=sys.stderr)
     return 0
@@ -256,6 +257,7 @@ def build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--count", type=int, default=5)
     gen.add_argument("--start-seed", type=int, default=1)
     gen.add_argument("--eval-set", action="store_true", help="the fixed 30-invoice eval set")
+    gen.add_argument("--credit-notes", action="store_true", help="credit notes, not invoices")
     gen.set_defaults(func=_cmd_generate)
     return parser
 
