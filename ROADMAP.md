@@ -54,7 +54,7 @@ Things that go wrong when the pipeline runs over a folder of real supplier PDFs 
 - [x] CSV export neutralises spreadsheet formulas in supplier-controlled text
 - [x] Duplicate invoices (same supplier + invoice number) are held back from the ERP export
   - [x] Across runs, with an export ledger
-- [ ] Claude prompt treats the invoice text as data (injected instructions, fake closing tags)
+- [x] Claude prompt treats the invoice text as data (injected instructions, fake closing tags)
 - [ ] Measure the review queue: inject known extraction errors and report how many get flagged
   - [ ] Seeded fault injection into correct extractions
   - [ ] `invoice-agent eval-review` with detection rate per fault, false alarms and a gate
