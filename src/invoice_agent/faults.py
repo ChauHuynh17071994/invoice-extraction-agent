@@ -113,6 +113,30 @@ def _buyer_invented(inv: Invoice, rng: random.Random) -> Invoice | None:
     return inv.model_copy(update={"buyer": buyer})
 
 
+def _supplier_buyer_swapped(inv: Invoice, rng: random.Random) -> Invoice | None:
+    """Both names are printed on the page, just in the other role."""
+    if inv.buyer is None:
+        return None
+    return inv.model_copy(
+        update={
+            "supplier": inv.supplier.model_copy(update={"name": inv.buyer.name}),
+            "buyer": inv.buyer.model_copy(update={"name": inv.supplier.name}),
+        }
+    )
+
+
+def _descriptions_swapped(inv: Invoice, rng: random.Random) -> Invoice | None:
+    """Two lines trade descriptions; every amount still adds up."""
+    if len(inv.line_items) < 2:
+        return None
+    lines = list(inv.line_items)
+    i, j = rng.sample(range(len(lines)), 2)
+    a, b = lines[i], lines[j]
+    lines[i] = a.model_copy(update={"description": b.description})
+    lines[j] = b.model_copy(update={"description": a.description})
+    return inv.model_copy(update={"line_items": lines})
+
+
 def _reference_as_number(inv: Invoice, rng: random.Random) -> Invoice | None:
     """Right value, wrong field: the payment reference recorded as the invoice number."""
     if inv.payment_reference is None:
@@ -134,9 +158,11 @@ FAULTS: dict[str, Fault] = {
     "due date: lost": _due_date_lost,
     "currency: lost, EUR assumed": _currency_lost,
     "buyer: invented": _buyer_invented,
+    "supplier and buyer names swapped": _supplier_buyer_swapped,
     "line item: lost": _line_lost,
     "line item: repeated": _line_repeated,
     "line item: quantity and price swapped": _quantity_price_swapped,
+    "line item: descriptions swapped": _descriptions_swapped,
 }
 
 

@@ -59,6 +59,7 @@ Things that go wrong when the pipeline runs over a folder of real supplier PDFs 
   - [x] Seeded fault injection into correct extractions
   - [x] `invoice-agent eval-review` with detection rate per fault, false alarms and a gate
   - [x] Close the blind spots the first run found: currency fallback, buyer, reference as number, lost due date, swapped quantity and price
+  - [x] Add errors the checks are not designed for (right value, wrong place)
   - [ ] CI gate + measured table in the README, including what is *not* caught
 - [ ] Credit notes (hyvityslasku)
   - [ ] Schema and validation: document type, sign rules
