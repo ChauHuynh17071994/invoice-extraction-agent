@@ -154,7 +154,37 @@ Measured with `invoice-agent eval` (offline, 2026-12-06, after the regex baselin
 
 Before the Finnish labels were added (2026-12-05) the baseline scored 0.0% on the hard set and 50.0% overall. The 7 hard invoices it now recovers are exactly the ones printed with Finnish labels (`Laskun nro`, `Viite`, `Maksettava`, ...); the other 8 use alternative English wording (`Bill no.`, `Amount due`, `Grand total`) that the rules deliberately do not chase. The rule baseline is all-or-nothing: when a pattern misses the invoice number, a date or a total, the schema check fails and nothing is returned. That gap is what the Claude extractor is for; its numbers will be added here only after a real run (`invoice-agent eval --extractor claude`).
 
-CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 70% (just under the measured baseline).
+### What the review queue catches
+
+Field accuracy says how often an extractor is right; `invoice-agent eval-review` measures what happens when it is wrong. It takes correct invoices, injects one known error at a time (`invoice_agent.faults`) and counts how many are flagged by the same validation and confidence scoring that production uses. Measured 2026-12-20, offline:
+
+| injected error | eval set (30 invoices) | held out (200 invoices) |
+|---|---|---|
+| misread digit in total, VAT total, IBAN, payment reference, VAT id or invoice number | 175 / 175 | 1155 / 1155 |
+| payment reference recorded as invoice number | 25 / 25 | 155 / 155 |
+| issue date with day and month swapped | 10 / 10 | 63 / 64 |
+| issue and due date swapped | 27 / 27 | 165 / 165 |
+| due date invented or lost | 30 / 30 | 200 / 200 |
+| currency lost (EUR assumed) | 8 / 8 | 60 / 60 |
+| buyer invented | 23 / 23 | 161 / 161 |
+| line item lost, repeated, or with quantity and price swapped | 85 / 85 | 560 / 560 |
+| **supplier and buyer names swapped** | **0 / 23** | **0 / 161** |
+| **descriptions of two lines swapped** | **0 / 25** | **0 / 160** |
+| all | 383 / 431 (88.9%) | 2519 / 2841 (88.7%) |
+| false alarms on correct invoices | 0 / 30 | 0 / 200 |
+
+How to read it:
+
+- The first run caught 270 of 383 errors (16 kinds). Five kinds were never caught: currency fallback, invented buyer, lost due date, reference used as invoice number, and swapped quantity and price. The checks for them were written after seeing that result, so the high numbers show that those holes are closed, not how the queue does on errors nobody thought of.
+- The two bold rows are known blind spots: both values are printed on the page and the sums still add up, so neither grounding nor arithmetic can notice.
+- The invoices are synthetic and share one generator. Held-out invoices have other data but the same layouts; real supplier PDFs will produce more false alarms than zero.
+
+```bash
+invoice-agent eval-review                    # eval set
+invoice-agent eval-review --held-out 200     # invoices outside the eval set
+```
+
+CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 70% (just under the measured baseline). It also fails if the review queue flags less than 88% of the injected errors or any correct invoice.
 
 ## License
 
