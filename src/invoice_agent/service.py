@@ -9,6 +9,10 @@ from .pipeline import MAX_RETRIES, run_extraction
 from .review import ReviewQueue, triage
 
 
+def failed_record(source: str, extractor: Extractor, error: str) -> dict[str, Any]:
+    return {"source": source, "extractor": extractor.name, "ok": False, "error": error}
+
+
 def build_record(
     source: str,
     text: str,
@@ -20,7 +24,7 @@ def build_record(
     try:
         result = run_extraction(extractor, text, max_retries=max_retries)
     except ExtractionError as exc:
-        return {"source": source, "extractor": extractor.name, "ok": False, "error": str(exc)}
+        return failed_record(source, extractor, str(exc))
     scores, needs_review = triage(source, result, text, queue)
     return {
         "source": source,

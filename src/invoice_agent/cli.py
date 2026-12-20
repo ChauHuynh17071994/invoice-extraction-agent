@@ -21,7 +21,7 @@ from .extractors import Extractor, RegexExtractor
 from .pdf_text import pdf_to_text
 from .pipeline import MAX_RETRIES
 from .review import ReviewQueue
-from .service import build_record
+from .service import build_record, failed_record
 
 SUFFIXES = (".pdf", ".txt")
 
@@ -54,7 +54,12 @@ def extract_file(
     max_retries: int = MAX_RETRIES,
     queue: ReviewQueue | None = None,
 ) -> dict[str, Any]:
-    return build_record(path.name, read_text(path), extractor, max_retries, queue)
+    """One record per file; an unreadable file is a failed record, not a crash of the batch."""
+    try:
+        text = read_text(path)
+    except (ValueError, OSError) as exc:  # corrupt, encrypted, scanned, not UTF-8, no permission
+        return failed_record(path.name, extractor, str(exc))
+    return build_record(path.name, text, extractor, max_retries, queue)
 
 
 def _cmd_extract(args: argparse.Namespace) -> int:

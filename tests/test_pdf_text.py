@@ -54,3 +54,22 @@ def test_pdf_without_text_layer_is_rejected(tmp_path):
 def test_garbage_is_not_a_pdf():
     with pytest.raises(ValueError, match="not a readable PDF"):
         pdf_to_text(b"hello, I am not a pdf")
+
+
+def _encrypted(tmp_path, user_password):
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter(clone_from=PdfReader(render_pdf(make_invoice(1), tmp_path / "plain.pdf")))
+    writer.encrypt(user_password=user_password, owner_password="owner", algorithm="RC4-128")
+    path = tmp_path / "locked.pdf"
+    writer.write(path)
+    return path
+
+
+def test_password_protected_pdf_is_reported_as_such(tmp_path):
+    with pytest.raises(ValueError, match="password-protected"):
+        pdf_to_text(_encrypted(tmp_path, "secret"))
+
+
+def test_pdf_with_owner_password_only_is_still_readable(tmp_path):
+    assert make_invoice(1).invoice.invoice_number in pdf_to_text(_encrypted(tmp_path, "")).text

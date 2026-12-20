@@ -114,3 +114,21 @@ def test_export_csv_rejects_bad_tax_code_and_missing_path(tmp_path, capsys):
     (tmp_path / "empty").mkdir()
     assert main(["export-csv", str(tmp_path / "empty"), "--tax-code", "25.5"]) == 2
     assert "RATE=CODE" in capsys.readouterr().err
+
+
+def test_unreadable_pdfs_fail_alone_and_the_rest_of_the_folder_is_extracted(tmp_path, capsys):
+    from pypdf import PdfWriter
+
+    [item] = generate(tmp_path / "in", 1)
+    (tmp_path / "in" / "a-corrupt.pdf").write_bytes(b"garbage")
+    scan = PdfWriter()
+    scan.add_blank_page(width=200, height=200)
+    scan.write(tmp_path / "in" / "b-scan.pdf")
+
+    assert main(["extract", str(tmp_path / "in"), "--out", str(tmp_path / "out")]) == 1
+
+    assert "1/3 extracted" in capsys.readouterr().err
+    records = {p.stem: json.loads(p.read_text()) for p in (tmp_path / "out").glob("*.json")}
+    assert "not a readable PDF" in records["a-corrupt"]["error"]
+    assert "no extractable text" in records["b-scan"]["error"]
+    assert records[item.id]["ok"] is True

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from pypdf import PdfReader
-from pypdf.errors import PdfReadError
+from pypdf.errors import DependencyError, PdfReadError
 
 log = logging.getLogger(__name__)
 
@@ -38,9 +38,14 @@ class PdfText:
 
 def _reader(source: str | Path | bytes) -> PdfReader:
     try:
-        return PdfReader(io.BytesIO(source) if isinstance(source, bytes) else source)
-    except PdfReadError as exc:
+        reader = PdfReader(io.BytesIO(source) if isinstance(source, bytes) else source)
+        # Many PDFs are "encrypted" with an empty user password; those open fine.
+        locked = reader.is_encrypted and not reader.decrypt("")
+    except (PdfReadError, DependencyError) as exc:
         raise ValueError(f"not a readable PDF: {exc}") from exc
+    if locked:
+        raise ValueError("PDF is password-protected")
+    return reader
 
 
 def _extract(reader: PdfReader, mode: Mode) -> str:

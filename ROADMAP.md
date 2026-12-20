@@ -49,7 +49,7 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
 
 ## v0.4 — safe unattended runs
 Things that go wrong when the pipeline runs over a folder of real supplier PDFs with nobody watching.
-- [ ] Batch robustness: a corrupt or scanned PDF becomes a failed record instead of aborting the folder
+- [x] Batch robustness: a corrupt or scanned PDF becomes a failed record instead of aborting the folder
 - [ ] Grounding compares whole numbers, so `99.00` is no longer "found" inside `199.00`
 - [ ] CSV export neutralises spreadsheet formulas in supplier-controlled text
 - [ ] Duplicate invoices (same supplier + invoice number) are held back from the ERP export
