@@ -1,7 +1,14 @@
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+
 import pytest
 from fpdf import FPDF
 
+from invoice_agent.extractors import RegexExtractor
 from invoice_agent.pdf_text import NoTextLayerError, pdf_to_text
+from invoice_agent.pipeline import run_extraction
+from invoice_agent.review import field_confidence, low_confidence
 from invoice_agent.synth import make_invoice, render_pdf
 
 
@@ -73,3 +80,22 @@ def test_password_protected_pdf_is_reported_as_such(tmp_path):
 
 def test_pdf_with_owner_password_only_is_still_readable(tmp_path):
     assert make_invoice(1).invoice.invoice_number in pdf_to_text(_encrypted(tmp_path, "")).text
+
+
+def test_line_items_survive_a_page_break(tmp_path):
+    base = make_invoice(1)
+    line = base.invoice.line_items[0]
+    lines = [line.model_copy(update={"description": f"Item {n:03d}"}) for n in range(1, 91)]
+    net = line.amount * len(lines)
+    vat = (net * line.vat_rate / 100).quantize(Decimal("0.01"))
+    invoice = base.invoice.model_copy(
+        update={"line_items": lines, "subtotal": net, "vat_total": vat, "total": net + vat}
+    )
+    pdf = pdf_to_text(render_pdf(replace(base, invoice=invoice), tmp_path / "long.pdf"))
+    assert pdf.pages == 3
+
+    result = run_extraction(RegexExtractor(), pdf.text, today=date(2026, 12, 31))
+
+    assert result.invoice == invoice
+    assert result.ok
+    assert low_confidence(field_confidence(result, pdf.text)) == []

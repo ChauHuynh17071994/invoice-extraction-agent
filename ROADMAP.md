@@ -67,3 +67,5 @@ Things that go wrong when the pipeline runs over a folder of real supplier PDFs 
   - [x] Document type in the ERP export
 - [x] `invoice-agent review`: list the queue, approve or correct an invoice, export the result
 - [ ] Multi-page invoice coverage
+  - [x] 90 line items over 3 pages through the offline pipeline
+  - [ ] Long invoices with Claude: enough output tokens, and a clear error when the answer is cut off
