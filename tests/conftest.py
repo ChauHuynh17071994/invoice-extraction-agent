@@ -9,8 +9,9 @@ import pytest
 class FakeMessages:
     """Stands in for ``anthropic.Anthropic().messages``: replays scripted tool inputs."""
 
-    def __init__(self, inputs: list[dict[str, Any] | None]):
+    def __init__(self, inputs: list[dict[str, Any] | None], stop_reason: str):
         self.inputs = list(inputs)
+        self.stop_reason = stop_reason
         self.calls: list[dict[str, Any]] = []
 
     def create(self, **kwargs: Any) -> Any:
@@ -27,13 +28,15 @@ class FakeMessages:
             ]
         )
         return SimpleNamespace(
-            content=content, usage=SimpleNamespace(input_tokens=100, output_tokens=50)
+            content=content,
+            stop_reason=self.stop_reason,
+            usage=SimpleNamespace(input_tokens=100, output_tokens=50),
         )
 
 
 class FakeClient:
-    def __init__(self, inputs: list[dict[str, Any] | None]):
-        self.messages = FakeMessages(inputs)
+    def __init__(self, inputs: list[dict[str, Any] | None], stop_reason: str = "tool_use"):
+        self.messages = FakeMessages(inputs, stop_reason)
 
 
 @pytest.fixture

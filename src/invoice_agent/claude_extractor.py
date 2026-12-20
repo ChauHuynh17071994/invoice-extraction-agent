@@ -23,6 +23,8 @@ from .extractors import ExtractionError
 from .schema import Invoice
 
 DEFAULT_MODEL = "claude-sonnet-4-5"
+MAX_TOKENS = 16_000
+"""A line item takes very roughly 60-80 output tokens, so 4096 would cut off long invoices."""
 TOOL_NAME = "record_invoice"
 SYSTEM_PROMPT = (
     "You extract structured data from supplier invoices. Call the record_invoice tool "
@@ -71,7 +73,7 @@ class ClaudeExtractor:
         self,
         client: Any | None = None,
         model: str | None = None,
-        max_tokens: int = 4096,
+        max_tokens: int = MAX_TOKENS,
     ) -> None:
         self.model = model or os.environ.get("INVOICE_AGENT_MODEL", DEFAULT_MODEL)
         self.name = f"claude:{self.model}"
@@ -113,6 +115,11 @@ class ClaudeExtractor:
             self.usage["input_tokens"] += getattr(usage, "input_tokens", 0) or 0
             self.usage["output_tokens"] += getattr(usage, "output_tokens", 0) or 0
         self.usage["calls"] += 1
+        if getattr(response, "stop_reason", None) == "max_tokens":
+            # The tool input is incomplete JSON: lines would be missing without any error.
+            raise ExtractionError(
+                f"{self.name}: answer cut off at {self.max_tokens} output tokens (invoice too long)"
+            )
         for block in response.content:
             if _block_get(block, "type") == "tool_use" and _block_get(block, "name") == TOOL_NAME:
                 return ToolCall(
