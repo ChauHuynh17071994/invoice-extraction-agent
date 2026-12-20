@@ -8,7 +8,7 @@ Accounts-payable teams still key supplier invoices into the ERP by hand. Every s
 
 ## Status
 
-v0.1 (extraction pipeline) and v0.3 (Finnish identifiers, ERP CSV export, Docker) are complete. v0.2 (evaluation) is done except the measured Claude run, which needs an `ANTHROPIC_API_KEY` that CI does not have. See [ROADMAP.md](ROADMAP.md).
+v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) and v0.4 (safe unattended runs: credit notes, duplicate detection, review workflow) are complete. v0.2 (evaluation) is done except the measured Claude run, which needs an `ANTHROPIC_API_KEY` that CI does not have. See [ROADMAP.md](ROADMAP.md).
 
 ## Features
 
@@ -18,9 +18,12 @@ v0.1 (extraction pipeline) and v0.3 (Finnish identifiers, ERP CSV export, Docker
   - `claude`: Anthropic Messages API with one forced tool, `record_invoice`, whose input schema is the `Invoice` JSON schema.
 - **Validation**: line `qty x unit_price = amount`, `sum(lines) = subtotal`, per-line VAT = `vat_total`, `subtotal + VAT = total`, due date after issue date, no future dates, and IBAN / Finnish VAT id / payment reference check digits. Every problem is reported, not just the first.
 - **Self-correction**: schema or validation errors go back to Claude as an `is_error` tool result in the same conversation; at most 2 retries, then the best attempt is returned with its remaining issues.
-- **Confidence and review queue**: each field scores 1.0 when its value is found in the PDF text and passes the checks, 0.5 when it cannot be found (possible hallucination), 0.2 when a check fails on it. Invoices with any field below 0.7 are appended to a JSONL review queue.
+- **Confidence and review queue**: each field scores 1.0 when its value is found in the PDF text and passes the checks, 0.5 when it cannot be found (possible hallucination) or is missing although the page suggests it is there, 0.2 when a check fails on it. Invoices with any field below 0.7 are appended to a JSONL review queue.
+- **Review workflow**: `invoice-agent review` lists the queue, approves an invoice (with corrections, re-checked before it is accepted) or rejects it, and logs every changed field.
+- **Credit notes**: recognised in English, Finnish and Swedish wording, stored and exported with negative amounts; a document type that disagrees with the wording goes to review.
+- **Untrusted input**: invoice text is passed to Claude as delimited data, CSV cells cannot start a spreadsheet formula, and an unreadable PDF fails alone instead of stopping the folder.
 - **CLI** and **FastAPI** (`POST /extract`) on top of the same service function.
-- **ERP export**: `invoice-agent export-csv` turns verified records into an IFS-style supplier invoice header CSV and an item CSV; failed and review-flagged invoices are left out unless asked.
+- **ERP export**: `invoice-agent export-csv` turns verified records into an IFS-style supplier invoice header CSV and an item CSV; failed, review-flagged and duplicate invoices are left out.
 - **Docker**: non-root image that serves the API and carries the CLI; CI builds it and runs an extraction, the CSV export and `POST /extract` inside it.
 - **Synthetic data**: seeded fictional Finnish/Nordic invoices rendered to PDF with ground-truth JSON (valid IBAN, Y-tunnus and reference check digits).
 
@@ -59,6 +62,10 @@ flowchart LR
     V --> S[confidence per field]
     S -->|all fields >= 0.7| OUT[JSON record]
     S -->|any field < 0.7| Q[(review queue JSONL)]
+    Q -->|review approve, checks re-run| OUT
+    OUT --> D{duplicate?}
+    D -->|new| CSV[ERP CSV + ledger]
+    D -->|seen before| X[skipped]
 ```
 
 ## Quickstart
@@ -80,11 +87,17 @@ uvicorn invoice_agent.api:app
 curl -F file=@samples/inv-001.pdf http://127.0.0.1:8000/extract
 ```
 
-## Export to the ERP
+## Review and export to the ERP
 
 ```bash
-invoice-agent extract samples/ --out out/
-invoice-agent export-csv out/ --csv-out erp/ --company 10 --tax-code 25.5=FI-STD --tax-code 14=FI-RED
+invoice-agent extract samples/ --out out/ --review-queue review.jsonl
+
+# what needs a person, and why
+invoice-agent review list review.jsonl
+invoice-agent review approve review.jsonl inv-007.pdf --out out/ --set total=124.00
+invoice-agent review reject review.jsonl inv-009.pdf --reason "not our invoice"
+
+invoice-agent export-csv out/ --csv-out erp/ --ledger exported.jsonl --company 10 --tax-code 25.5=FI-STD --tax-code 14=FI-RED
 ```
 
 Two files, UTF-8 with BOM and `;` as delimiter so Excel opens them directly, joined on `company` + `supplier_id` + `invoice_no`:
@@ -95,6 +108,8 @@ Two files, UTF-8 with BOM and `;` as delimiter so Excel opens them directly, joi
 | `supplier_invoice_items.csv` | invoice line | company, supplier_id, invoice_no, line_no, description, quantity, unit_price, tax_code, vat_rate, net_amount, vat_amount |
 
 The layout mirrors how an IFS Cloud supplier invoice is split into a header and items. The column names are this project's own, to be mapped once in an IFS external-file or data-migration template; they are not an official IFS file definition. Only records that passed validation and need no review are exported by default (`--include-review` to override), so the CSV is what could be posted without a person looking at it.
+
+An approval is refused while any check still fails. Decisions are appended to `review.decisions.jsonl` with the old and new value of each corrected field. A duplicate is the same supplier and invoice number, ignoring case and punctuation; `--ledger` remembers exported invoices between runs.
 
 ## Docker
 
