@@ -145,6 +145,37 @@ def _cmd_eval_review(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+def _cmd_review(args: argparse.Namespace) -> int:
+    from .decisions import ReviewDesk, ReviewError
+
+    desk = ReviewDesk(args.queue)
+    if args.action == "list":
+        pending = desk.pending()
+        for entry in pending:
+            print(f"{entry['id']}  {entry['source']}: check {', '.join(entry['low_confidence'])}")
+            for issue in entry["issues"]:
+                print(f"    {issue}")
+        print(f"{len(pending)} waiting for review", file=sys.stderr)
+        return 0
+    try:
+        if args.action == "reject":
+            desk.reject(args.source, args.reason)
+            print(f"rejected {args.source}", file=sys.stderr)
+            return 0
+        corrections = {}
+        for pair in args.set:
+            field, sep, value = pair.partition("=")
+            if not sep or not field:
+                raise ReviewError(f"--set expects FIELD=VALUE, got {pair!r}")
+            corrections[field] = value
+        path = desk.approve(args.source, args.out, corrections)
+    except ReviewError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"approved {args.source} -> {path}", file=sys.stderr)
+    return 0
+
+
 def load_records(target: Path) -> list[dict[str, Any]]:
     """Extraction records written by ``extract --out`` (a folder or single JSON files)."""
     paths = sorted(target.glob("*.json")) if target.is_dir() else [target]
@@ -227,6 +258,30 @@ def build_parser() -> argparse.ArgumentParser:
     rev.add_argument("--min-detection", type=float, help="gate: share of errors flagged")
     rev.add_argument("--max-false-alarms", type=float, help="gate: share of good invoices flagged")
     rev.set_defaults(func=_cmd_eval_review)
+
+    desk = sub.add_parser("review", help="list, approve or reject invoices in the review queue")
+    actions = desk.add_subparsers(dest="action", required=True)
+    for action, text in (
+        ("list", "show what is waiting and why"),
+        ("approve", "write the invoice as a verified record for export-csv"),
+        ("reject", "close it without exporting"),
+    ):
+        act = actions.add_parser(action, help=text)
+        act.add_argument("queue", help="JSONL file from extract --review-queue")
+        if action != "list":
+            act.add_argument("source", help="id or file name as shown by 'review list'")
+        if action == "approve":
+            act.add_argument("--out", required=True, help="folder with extraction records")
+            act.add_argument(
+                "--set",
+                action="append",
+                default=[],
+                metavar="FIELD=VALUE",
+                help="correct a field first, e.g. total=124.00 or line_items.0.amount=10.00",
+            )
+        if action == "reject":
+            act.add_argument("--reason", required=True)
+        act.set_defaults(func=_cmd_review)
 
     exp = sub.add_parser(
         "export-csv", help="turn extraction JSON records into IFS-style supplier invoice CSV"

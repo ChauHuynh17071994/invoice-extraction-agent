@@ -65,5 +65,5 @@ Things that go wrong when the pipeline runs over a folder of real supplier PDFs 
   - [x] Schema and validation: document type, sign rules
   - [x] Synthetic credit notes and the regex baseline
   - [x] Document type in the ERP export
-- [ ] `invoice-agent review`: list the queue, approve or correct an invoice, export the result
+- [x] `invoice-agent review`: list the queue, approve or correct an invoice, export the result
 - [ ] Multi-page invoice coverage
