@@ -15,6 +15,8 @@ Conventions chosen for a clean import:
 - the supplier is identified by its VAT id when the invoice has one, so the
   ERP can match it to the supplier register
 - text taken from the PDF cannot start a spreadsheet formula (see ``_text``)
+- credit notes are ``document_type`` CREDIT with negative amounts, so the file
+  sums to the net amount owed
 - VAT rates map to tax codes through ``tax_codes`` (falls back to the rate)
 """
 
@@ -33,6 +35,7 @@ HEADER_COLUMNS = (
     "company",
     "supplier_id",
     "supplier_name",
+    "document_type",
     "invoice_no",
     "invoice_date",
     "due_date",
@@ -57,6 +60,7 @@ ITEM_COLUMNS = (
     "net_amount",
     "vat_amount",
 )
+DOCUMENT_TYPES = {"invoice": "INVOICE", "credit_note": "CREDIT"}
 CENT = Decimal("0.01")
 
 
@@ -99,6 +103,7 @@ def header_row(invoice: Invoice, options: ExportOptions | None = None) -> dict[s
         "company": options.company,
         "supplier_id": _text(supplier_id(invoice)),
         "supplier_name": _text(invoice.supplier.name),
+        "document_type": DOCUMENT_TYPES[invoice.document_type],
         "invoice_no": _text(invoice.invoice_number),
         "invoice_date": invoice.issue_date.isoformat(),
         "due_date": invoice.due_date.isoformat() if invoice.due_date else "",

@@ -91,7 +91,7 @@ Two files, UTF-8 with BOM and `;` as delimiter so Excel opens them directly, joi
 
 | file | one row per | columns |
 |---|---|---|
-| `supplier_invoices.csv` | invoice | company, supplier_id (VAT id), supplier_name, invoice_no, invoice_date, due_date, currency, net_amount, vat_amount, gross_amount, payment_reference, iban, line_count |
+| `supplier_invoices.csv` | invoice | company, supplier_id (VAT id), supplier_name, document_type, invoice_no, invoice_date, due_date, currency, net_amount, vat_amount, gross_amount, payment_reference, iban, line_count |
 | `supplier_invoice_items.csv` | invoice line | company, supplier_id, invoice_no, line_no, description, quantity, unit_price, tax_code, vat_rate, net_amount, vat_amount |
 
 The layout mirrors how an IFS Cloud supplier invoice is split into a header and items. The column names are this project's own, to be mapped once in an IFS external-file or data-migration template; they are not an official IFS file definition. Only records that passed validation and need no review are exported by default (`--include-review` to override), so the CSV is what could be posted without a person looking at it.

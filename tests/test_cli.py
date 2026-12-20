@@ -86,7 +86,7 @@ def test_export_csv_writes_headers_and_items_and_skips_failures(tmp_path, capsys
     assert f"exported {len(items)} invoices" in err
     head = (tmp_path / "erp" / "supplier_invoices.csv").read_text(encoding="utf-8-sig")
     lines = head.splitlines()
-    assert lines[0].startswith("company;supplier_id;supplier_name;invoice_no")
+    assert lines[0].startswith("company;supplier_id;supplier_name;document_type;invoice_no")
     assert len(lines) == 1 + len(items)
     assert all(line.startswith("FI01;") for line in lines[1:])
     item_csv = (tmp_path / "erp" / "supplier_invoice_items.csv").read_text(encoding="utf-8-sig")

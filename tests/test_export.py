@@ -11,7 +11,7 @@ from invoice_agent.export import (
     to_csv,
     write_csv,
 )
-from invoice_agent.synth import make_invoice
+from invoice_agent.synth import make_credit_note, make_invoice
 
 
 def _rows(text: str, delimiter: str = ";") -> list[dict[str, str]]:
@@ -89,3 +89,12 @@ def test_supplier_text_cannot_start_a_spreadsheet_formula():
     credit = inv.model_copy(update={"total": Decimal("-12.50")})
     assert header_row(credit)["gross_amount"] == "-12.50"
     assert header_row(credit)["supplier_name"] == inv.supplier.name
+
+
+def test_credit_notes_are_marked_and_negative_in_both_files():
+    invoice, credit = make_invoice(3).invoice, make_credit_note(3).invoice
+    headers, items = (_rows(text) for text in to_csv([invoice, credit]))
+    assert [r["document_type"] for r in headers] == ["INVOICE", "CREDIT"]
+    assert sum(Decimal(r["gross_amount"]) for r in headers) == 0
+    assert sum(Decimal(r["net_amount"]) for r in items) == 0
+    assert all(Decimal(r["quantity"]) > 0 for r in items)
