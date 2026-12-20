@@ -76,3 +76,16 @@ def test_write_csv_uses_utf8_bom_and_the_delimiter(tmp_path):
     rows = _rows(raw.decode("utf-8-sig"), delimiter=",")
     assert rows[0]["supplier_name"] == "Pöllö Oy"
     assert items.name == "supplier_invoice_items.csv"
+
+
+def test_supplier_text_cannot_start_a_spreadsheet_formula():
+    inv = make_invoice(3).invoice
+    line = inv.line_items[0].model_copy(update={"description": "@SUM(1+1)*cmd|' /C calc'!A0"})
+    supplier = inv.supplier.model_copy(update={"name": '=HYPERLINK("http://x")'})
+    evil = inv.model_copy(update={"supplier": supplier, "line_items": [line]})
+    assert header_row(evil)["supplier_name"].startswith("'=")
+    assert item_rows(evil)[0]["description"].startswith("'@")
+    # ordinary text and amounts are left alone, negative ones included
+    credit = inv.model_copy(update={"total": Decimal("-12.50")})
+    assert header_row(credit)["gross_amount"] == "-12.50"
+    assert header_row(credit)["supplier_name"] == inv.supplier.name

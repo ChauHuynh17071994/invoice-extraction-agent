@@ -14,6 +14,7 @@ Conventions chosen for a clean import:
 - ``;`` as the default delimiter (what Finnish Excel opens without a wizard)
 - the supplier is identified by its VAT id when the invoice has one, so the
   ERP can match it to the supplier register
+- text taken from the PDF cannot start a spreadsheet formula (see ``_text``)
 - VAT rates map to tax codes through ``tax_codes`` (falls back to the rate)
 """
 
@@ -68,6 +69,17 @@ def _number(value: Decimal) -> str:
     return text
 
 
+def _text(value: str | None) -> str:
+    """Text that came from the supplier's PDF, made safe to open in a spreadsheet.
+
+    Excel and LibreOffice run a cell starting with ``= + - @`` (or tab / CR) as a
+    formula, so a crafted supplier name or line description could execute when
+    someone opens the CSV. A leading apostrophe makes it plain text (OWASP advice).
+    """
+    value = value or ""
+    return f"'{value}" if value.startswith(("=", "+", "-", "@", "\t", "\r")) else value
+
+
 @dataclass(frozen=True)
 class ExportOptions:
     company: str = "10"
@@ -85,17 +97,17 @@ def header_row(invoice: Invoice, options: ExportOptions | None = None) -> dict[s
     options = options or ExportOptions()
     return {
         "company": options.company,
-        "supplier_id": supplier_id(invoice),
-        "supplier_name": invoice.supplier.name,
-        "invoice_no": invoice.invoice_number,
+        "supplier_id": _text(supplier_id(invoice)),
+        "supplier_name": _text(invoice.supplier.name),
+        "invoice_no": _text(invoice.invoice_number),
         "invoice_date": invoice.issue_date.isoformat(),
         "due_date": invoice.due_date.isoformat() if invoice.due_date else "",
         "currency": invoice.currency,
         "net_amount": _money(invoice.subtotal),
         "vat_amount": _money(invoice.vat_total),
         "gross_amount": _money(invoice.total),
-        "payment_reference": invoice.payment_reference or "",
-        "iban": invoice.iban or "",
+        "payment_reference": _text(invoice.payment_reference),
+        "iban": _text(invoice.iban),
         "line_count": str(len(invoice.line_items)),
     }
 
@@ -108,10 +120,10 @@ def item_rows(invoice: Invoice, options: ExportOptions | None = None) -> list[di
         rows.append(
             {
                 "company": options.company,
-                "supplier_id": supplier_id(invoice),
-                "invoice_no": invoice.invoice_number,
+                "supplier_id": _text(supplier_id(invoice)),
+                "invoice_no": _text(invoice.invoice_number),
                 "line_no": str(n),
-                "description": line.description,
+                "description": _text(line.description),
                 "quantity": _number(line.quantity),
                 "unit_price": _money(line.unit_price),
                 "tax_code": options.tax_codes.get(rate, rate),

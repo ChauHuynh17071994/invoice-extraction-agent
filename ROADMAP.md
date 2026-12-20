@@ -51,7 +51,7 @@ Each item is one small, reviewable commit. Stack: Python 3.11+, pydantic, pypdf,
 Things that go wrong when the pipeline runs over a folder of real supplier PDFs with nobody watching.
 - [x] Batch robustness: a corrupt or scanned PDF becomes a failed record instead of aborting the folder
 - [x] Grounding compares whole numbers, so `99.00` is no longer "found" inside `199.00`
-- [ ] CSV export neutralises spreadsheet formulas in supplier-controlled text
+- [x] CSV export neutralises spreadsheet formulas in supplier-controlled text
 - [ ] Duplicate invoices (same supplier + invoice number) are held back from the ERP export
 - [ ] Claude prompt treats the invoice text as data (injected instructions, fake closing tags)
 - [ ] Measure the review queue: inject known extraction errors and report how many get flagged
