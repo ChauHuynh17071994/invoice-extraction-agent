@@ -56,7 +56,7 @@ Things that go wrong when the pipeline runs over a folder of real supplier PDFs 
   - [x] Across runs, with an export ledger
 - [x] Claude prompt treats the invoice text as data (injected instructions, fake closing tags)
 - [ ] Measure the review queue: inject known extraction errors and report how many get flagged
-  - [ ] Seeded fault injection into correct extractions
+  - [x] Seeded fault injection into correct extractions
   - [ ] `invoice-agent eval-review` with detection rate per fault, false alarms and a gate
   - [ ] CI gate + measured table in the README, including what is *not* caught
 - [ ] Credit notes (hyvityslasku)
