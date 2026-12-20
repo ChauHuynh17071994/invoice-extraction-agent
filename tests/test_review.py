@@ -29,6 +29,13 @@ def test_grounding_accepts_any_print_format():
     assert not is_grounded(Decimal("99.00"), "Total 1 234,50")
 
 
+def test_grounding_needs_the_whole_number_not_a_substring():
+    assert not is_grounded(Decimal("99.00"), "Total 199.00")
+    assert not is_grounded(Decimal("234.50"), "Total 1,234.50")
+    assert not is_grounded("INV-2026-001", "Invoice number: INV-2026-0012")
+    assert is_grounded(Decimal("99.00"), "Qty 2   49.50   99.00")
+
+
 def test_clean_extraction_is_fully_confident(tmp_path):
     item, text = _text(tmp_path, 7)
     scores = field_confidence(_result(RegexExtractor().extract(text)), text)

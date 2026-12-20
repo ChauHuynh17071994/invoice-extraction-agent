@@ -66,10 +66,21 @@ def _forms(value: Any) -> set[str]:
     return {str(value)}
 
 
+def _whole_token(form: str) -> re.Pattern[str]:
+    """Match ``form`` with any spacing inside it, but not as part of a longer token.
+
+    ``99.00`` must not be found inside ``199.00`` or ``99.005``: a dropped leading
+    digit is exactly the misread the confidence score should notice. Known limit:
+    ``234,50`` still matches inside ``1 234,50``, because a space there may just as
+    well separate two table columns; the arithmetic checks have to catch that one.
+    """
+    chars = [re.escape(c) for c in form if not c.isspace()]
+    return re.compile(r"(?<![\w.,])" + r"\s*".join(chars) + r"(?![.,]?\w)", re.IGNORECASE)
+
+
 def is_grounded(value: Any, text: str) -> bool:
-    """True when some printed form of ``value`` appears in ``text`` (whitespace-insensitive)."""
-    haystack = _compact(text)
-    return any(_compact(form) in haystack for form in _forms(value))
+    """True when some printed form of ``value`` appears in ``text`` as a whole token."""
+    return any(_compact(form) and _whole_token(form).search(text) for form in _forms(value))
 
 
 def _get(invoice: Invoice, path: str) -> Any:
