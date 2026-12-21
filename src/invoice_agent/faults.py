@@ -17,6 +17,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from decimal import Decimal
 
+from .finnish import make_iban
 from .schema import Invoice
 
 Fault = Callable[[Invoice, random.Random], Invoice | None]
@@ -137,6 +138,23 @@ def _descriptions_swapped(inv: Invoice, rng: random.Random) -> Invoice | None:
     return inv.model_copy(update={"line_items": lines})
 
 
+def _iban_redirected(inv: Invoice, rng: random.Random) -> Invoice | None:
+    """Invoice redirection fraud: another account with *valid* check digits.
+
+    Not an extraction error but a doctored PDF, and the extractor reads it
+    correctly. Included because it is what the review queue exists to stop.
+    """
+    if inv.iban is None:
+        return None
+    country = inv.iban[:2] if inv.iban[:2].isalpha() else "FI"
+    length = len(inv.iban) - 4
+    while True:
+        bban = "".join(rng.choice("0123456789") for _ in range(length))
+        other = make_iban(country, bban)
+        if other != inv.iban:
+            return inv.model_copy(update={"iban": other})
+
+
 def _reference_as_number(inv: Invoice, rng: random.Random) -> Invoice | None:
     """Right value, wrong field: the payment reference recorded as the invoice number."""
     if inv.payment_reference is None:
@@ -148,6 +166,7 @@ FAULTS: dict[str, Fault] = {
     "total: misread digit": _money_digit("total"),
     "VAT total: misread digit": _money_digit("vat_total"),
     "IBAN: misread digit": _text_digit("iban", start=2),
+    "IBAN: replaced by another valid account": _iban_redirected,
     "payment reference: misread digit": _text_digit("payment_reference"),
     "supplier VAT id: misread digit": _supplier_vat_digit,
     "invoice number: misread digit": _text_digit("invoice_number"),
@@ -164,6 +183,18 @@ FAULTS: dict[str, Fault] = {
     "line item: quantity and price swapped": _quantity_price_swapped,
     "line item: descriptions swapped": _descriptions_swapped,
 }
+
+
+DOCUMENT_FAULTS = frozenset({"IBAN: replaced by another valid account"})
+"""Faults in the document itself, not in the extraction: the page shows the wrong value
+too, so grounding against the text cannot notice them (see ``reprint``)."""
+
+
+def reprint(text: str, original: Invoice, broken: Invoice) -> str:
+    """The source text as it would read if the document carried ``broken``'s IBAN."""
+    if original.iban and broken.iban and original.iban in text:
+        return text.replace(original.iban, broken.iban)
+    return text
 
 
 def inject(name: str, invoice: Invoice, seed: int) -> Invoice | None:

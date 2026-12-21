@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .evaluate import EVAL_TODAY
-from .faults import FAULTS, inject
+from .faults import DOCUMENT_FAULTS, FAULTS, inject, reprint
 from .pdf_text import pdf_to_text
 from .pipeline import ExtractionResult
 from .review import field_confidence, low_confidence
@@ -59,7 +59,8 @@ def run_review_eval(items: list[SyntheticInvoice] | None = None) -> dict[str, An
                 if broken is None:
                     continue
                 counts[name]["injected"] += 1
-                if flagged_fields(broken, text):
+                page = reprint(text, item.invoice, broken) if name in DOCUMENT_FAULTS else text
+                if flagged_fields(broken, page):
                     counts[name]["flagged"] += 1
                 else:
                     missed[name].append(item.id)
