@@ -217,3 +217,23 @@ def test_export_csv_with_register_uses_erp_ids_and_skips_unknown_suppliers(tmp_p
     assert [r["invoice_no"] for r in exported] == [i.invoice.invoice_number for i in known]
     assert all(r["supplier_id"].startswith("S-") for r in exported)
     assert f"{items[2].id}.pdf (supplier not in the register)" in capsys.readouterr().err
+
+
+def test_extract_writes_a_batch_summary_that_export_ignores(tmp_path, capsys):
+    items = generate(tmp_path / "in", 3)
+    (tmp_path / "in" / "broken.txt").write_text("not an invoice\n", encoding="utf-8")
+    register = tmp_path / "suppliers.csv"
+    first = items[0].invoice.supplier
+    register.write_text(f"supplier_id;name;vat_id;ibans\nS-1;{first.name};{first.vat_id};\n")
+    out = tmp_path / "out"
+    main(["extract", str(tmp_path / "in"), "--out", str(out), "--suppliers", str(register)])
+
+    summary = json.loads((out / "_summary.json").read_text())
+    assert summary["files"] == 4 and summary["failed_files"] == ["broken.txt"]
+    assert summary["ok"] + summary["needs_review"] + summary["failed"] == 4
+    # Supplier 1 has no account on file, the others are unknown: all three need review.
+    assert summary["needs_review"] == 3 and summary["review_fields"]
+    assert "need review, mostly:" in capsys.readouterr().err
+
+    main(["export-csv", str(out), "--csv-out", str(tmp_path / "erp"), "--include-review"])
+    assert "?" not in capsys.readouterr().err  # the summary is not read as a record

@@ -21,10 +21,12 @@ from .extractors import Extractor, RegexExtractor
 from .pdf_text import pdf_to_text
 from .pipeline import MAX_RETRIES
 from .review import ReviewQueue
-from .service import build_record, failed_record
+from .service import build_record, failed_record, summarise
 from .suppliers import RegisterError, SupplierRegister
 
 SUFFIXES = (".pdf", ".txt")
+SUMMARY_FILE = "_summary.json"
+"""Written next to the records; the leading underscore keeps it out of ``load_records``."""
 
 
 def make_extractor(name: str, model: str | None = None) -> Extractor:
@@ -78,10 +80,10 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     extractor = make_extractor(args.extractor, args.model)
     queue = ReviewQueue(Path(args.review_queue)) if args.review_queue else None
     out_dir = Path(args.out) if args.out else None
-    failed = 0
+    records = []
     for path in files:
         record = extract_file(path, extractor, args.max_retries, queue, register)
-        failed += "error" in record
+        records.append(record)
         rendered = json.dumps(record, indent=2, ensure_ascii=False)
         if out_dir:
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -92,9 +94,16 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             print(f"{status:7} {path.name}", file=sys.stderr)
         else:
             print(rendered)
+    summary = summarise(records)
     if out_dir:
-        print(f"{len(files) - failed}/{len(files)} extracted into {out_dir}", file=sys.stderr)
-    return 1 if failed else 0
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / SUMMARY_FILE).write_text(json.dumps(summary, indent=2) + "\n", "utf-8")
+        done = summary["files"] - summary["failed"]
+        print(f"{done}/{summary['files']} extracted into {out_dir}", file=sys.stderr)
+        if summary["review_fields"]:
+            reasons = ", ".join(f"{k} ({v})" for k, v in summary["review_fields"].items())
+            print(f"{summary['needs_review']} need review, mostly: {reasons}", file=sys.stderr)
+    return 1 if summary["failed"] else 0
 
 
 def _cmd_generate(args: argparse.Namespace) -> int:
@@ -192,7 +201,10 @@ def _cmd_review(args: argparse.Namespace) -> int:
 
 def load_records(target: Path) -> list[dict[str, Any]]:
     """Extraction records written by ``extract --out`` (a folder or single JSON files)."""
-    paths = sorted(target.glob("*.json")) if target.is_dir() else [target]
+    if target.is_dir():
+        paths = sorted(p for p in target.glob("*.json") if not p.name.startswith("_"))
+    else:
+        paths = [target]
     return [json.loads(p.read_text(encoding="utf-8")) for p in paths]
 
 
