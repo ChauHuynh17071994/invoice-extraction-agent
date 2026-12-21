@@ -58,3 +58,13 @@ def test_unparseable_invoice_is_422(tmp_path):
     pdf.output(str(path))
     resp = TestClient(create_app()).post("/extract", files={"file": ("n.pdf", path.read_bytes())})
     assert resp.status_code == 422
+
+
+def test_supplier_register_from_env_flags_an_unknown_supplier(pdf_bytes, tmp_path, monkeypatch):
+    _, data = pdf_bytes
+    register = tmp_path / "suppliers.csv"
+    register.write_text("supplier_id;name;vat_id;ibans\nS-1;Other Oy;FI07375462;\n")
+    monkeypatch.setenv("INVOICE_AGENT_SUPPLIERS", str(register))
+    body = TestClient(create_app()).post("/extract", files={"file": ("a.pdf", data)}).json()
+    assert body["needs_review"] is True
+    assert any("not in the supplier register" in issue for issue in body["issues"])

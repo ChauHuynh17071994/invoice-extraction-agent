@@ -22,6 +22,7 @@ from .pdf_text import pdf_to_text
 from .pipeline import MAX_RETRIES
 from .review import ReviewQueue
 from .service import build_record, failed_record
+from .suppliers import RegisterError, SupplierRegister
 
 SUFFIXES = (".pdf", ".txt")
 
@@ -53,13 +54,14 @@ def extract_file(
     extractor: Extractor,
     max_retries: int = MAX_RETRIES,
     queue: ReviewQueue | None = None,
+    register: SupplierRegister | None = None,
 ) -> dict[str, Any]:
     """One record per file; an unreadable file is a failed record, not a crash of the batch."""
     try:
         text = read_text(path)
     except (ValueError, OSError) as exc:  # corrupt, encrypted, scanned, not UTF-8, no permission
         return failed_record(path.name, extractor, str(exc))
-    return build_record(path.name, text, extractor, max_retries, queue)
+    return build_record(path.name, text, extractor, max_retries, queue, register)
 
 
 def _cmd_extract(args: argparse.Namespace) -> int:
@@ -68,12 +70,17 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         print(f"error: {target} does not exist", file=sys.stderr)
         return 2
     files = collect(target)
+    try:
+        register = SupplierRegister.load(args.suppliers) if args.suppliers else None
+    except (OSError, RegisterError) as exc:
+        print(f"error: supplier register: {exc}", file=sys.stderr)
+        return 2
     extractor = make_extractor(args.extractor, args.model)
     queue = ReviewQueue(Path(args.review_queue)) if args.review_queue else None
     out_dir = Path(args.out) if args.out else None
     failed = 0
     for path in files:
-        record = extract_file(path, extractor, args.max_retries, queue)
+        record = extract_file(path, extractor, args.max_retries, queue, register)
         failed += "error" in record
         rendered = json.dumps(record, indent=2, ensure_ascii=False)
         if out_dir:
@@ -237,6 +244,12 @@ def build_parser() -> argparse.ArgumentParser:
     ext.add_argument("--out", help="write <name>.json per invoice into this folder")
     ext.add_argument("--review-queue", help="append low-confidence invoices to this JSONL file")
     ext.add_argument("--max-retries", type=int, default=MAX_RETRIES)
+    ext.add_argument(
+        "--suppliers",
+        metavar="CSV",
+        help="supplier register (supplier_id;name;vat_id;ibans): unknown suppliers and "
+        "bank accounts not on file go to review",
+    )
     ext.set_defaults(func=_cmd_extract)
 
     ev = sub.add_parser("eval", help="score an extractor on the 30-invoice eval set")

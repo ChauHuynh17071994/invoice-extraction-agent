@@ -156,3 +156,43 @@ def test_export_csv_ledger_skips_invoices_from_an_earlier_run(tmp_path, capsys):
     main([*argv, "--csv-out", str(tmp_path / "tuesday")])
     err = capsys.readouterr().err
     assert "exported 0 invoices" in err and "duplicate of inv-001.pdf" in err
+
+
+def _register_for(items, tmp_path, skip_iban_of=None):
+    rows = ["supplier_id;name;vat_id;ibans"]
+    for n, item in enumerate(items):
+        inv = item.invoice
+        iban = "" if item.id == skip_iban_of else inv.iban
+        rows.append(f"S-{n};{inv.supplier.name};{inv.supplier.vat_id};{iban}")
+    path = tmp_path / "suppliers.csv"
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return path
+
+
+def test_extract_with_supplier_register_reviews_unknown_bank_account(tmp_path, capsys):
+    items = generate(tmp_path / "in", 2)
+    register = _register_for(items, tmp_path)
+    # The second supplier's account on file is a different, valid IBAN.
+    text = register.read_text(encoding="utf-8").replace(items[1].invoice.iban, "FI3715903000000103")
+    register.write_text(text, encoding="utf-8")
+    queue = tmp_path / "review.jsonl"
+    args = ["extract", str(tmp_path / "in"), "--out", str(tmp_path / "out")]
+    assert main([*args, "--suppliers", str(register), "--review-queue", str(queue)]) == 0
+
+    good = json.loads((tmp_path / "out" / f"{items[0].id}.json").read_text())
+    redirected = json.loads((tmp_path / "out" / f"{items[1].id}.json").read_text())
+    assert good["ok"] and not good["needs_review"]
+    assert not redirected["ok"] and redirected["needs_review"]
+    assert redirected["confidence"]["iban"] == 0.2
+    assert any("not on file" in issue for issue in redirected["issues"])
+    assert [e["source"] for e in map(json.loads, queue.read_text().splitlines())] == [
+        f"{items[1].id}.pdf"
+    ]
+
+
+def test_unreadable_supplier_register_is_a_usage_error(tmp_path, capsys):
+    generate(tmp_path / "in", 1)
+    bad = tmp_path / "suppliers.csv"
+    bad.write_text("name;vat_id\nA;FI1\n", encoding="utf-8")
+    assert main(["extract", str(tmp_path / "in"), "--suppliers", str(bad)]) == 2
+    assert "missing column" in capsys.readouterr().err

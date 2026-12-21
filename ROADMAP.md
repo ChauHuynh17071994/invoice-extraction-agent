@@ -74,7 +74,7 @@ Things that go wrong when the pipeline runs over a folder of real supplier PDFs 
 Checks that need what the accounts-payable team already knows about its suppliers, not only what the PDF says. The costliest invoice fraud (a "new bank account" on an otherwise correct invoice) passes every checksum and every sum.
 - [x] Supplier register: load a CSV of known suppliers (ERP supplier id, name, VAT id, bank accounts)
 - [x] Register checks: unknown supplier, IBAN not on file for this supplier, name differs from the register
-- [ ] `extract --suppliers` / `INVOICE_AGENT_SUPPLIERS`: register issues lower the confidence and route to review
+- [x] `extract --suppliers` / `INVOICE_AGENT_SUPPLIERS`: register issues lower the confidence and route to review
 - [ ] ERP export uses the supplier id from the register instead of the VAT id
 - [ ] `generate --supplier-register` writes a register that matches the synthetic invoices
 - [ ] Fault: supplier bank account replaced by another valid IBAN (invoice redirection)

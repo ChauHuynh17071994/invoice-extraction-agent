@@ -4,8 +4,9 @@
     curl -F file=@invoice.pdf http://127.0.0.1:8000/extract
 
 Configuration via env vars: ``INVOICE_AGENT_EXTRACTOR`` (``regex`` default, or
-``claude``), ``INVOICE_AGENT_MODEL`` and ``INVOICE_AGENT_REVIEW_QUEUE`` (path of
-the JSONL review queue). Needs the ``api`` extra.
+``claude``), ``INVOICE_AGENT_MODEL``, ``INVOICE_AGENT_REVIEW_QUEUE`` (path of
+the JSONL review queue) and ``INVOICE_AGENT_SUPPLIERS`` (supplier register CSV).
+Needs the ``api`` extra.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from .extractors import Extractor
 from .pdf_text import NoTextLayerError, pdf_to_text
 from .review import ReviewQueue
 from .service import build_record
+from .suppliers import SupplierRegister
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
@@ -30,11 +32,16 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 def create_app(
     extractor_factory: Callable[[], Extractor] | None = None,
     review_queue: str | Path | None = None,
+    suppliers: str | Path | None = None,
 ) -> FastAPI:
     name = os.environ.get("INVOICE_AGENT_EXTRACTOR", "regex")
     factory = extractor_factory or (lambda: make_extractor(name))
     queue_path = review_queue or os.environ.get("INVOICE_AGENT_REVIEW_QUEUE")
     queue = ReviewQueue(Path(queue_path)) if queue_path else None
+    # Loaded once at start-up, so a broken register stops the service instead of
+    # silently letting every bank account through.
+    register_path = suppliers or os.environ.get("INVOICE_AGENT_SUPPLIERS")
+    register = SupplierRegister.load(register_path) if register_path else None
     app = FastAPI(title="invoice-extraction-agent", version=__version__)
 
     @app.get("/health")
@@ -54,7 +61,9 @@ def create_app(
             raise HTTPException(422, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        record = build_record(file.filename or "upload.pdf", text, factory(), queue=queue)
+        record = build_record(
+            file.filename or "upload.pdf", text, factory(), queue=queue, register=register
+        )
         if "error" in record:
             raise HTTPException(422, record["error"])
         return record
