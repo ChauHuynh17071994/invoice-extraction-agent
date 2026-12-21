@@ -81,4 +81,4 @@ Checks that need what the accounts-payable team already knows about its supplier
 - [x] `eval-review --suppliers`: detection with and without the register, and a CI gate
 - [x] Batch summary: `extract --out` writes `_summary.json` with counts and the most common review reasons
 - [x] README: supplier register section with measured numbers
-- [ ] Release 0.4.0: version bump and changelog
+- [x] Release 0.4.0: version bump and changelog

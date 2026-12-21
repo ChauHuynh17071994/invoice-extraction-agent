@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0 — 2026-12-21
+
+Supplier master data (roadmap v0.5).
+
+### Added
+- `invoice_agent.suppliers`: load a supplier register CSV (`supplier_id;name;vat_id;ibans`) and compare invoices with it.
+- `extract --suppliers` and `INVOICE_AGENT_SUPPLIERS` for the API: an IBAN that is not on file for the supplier is an error (review, not exported until approved); an unknown supplier, a different name for a known VAT id or a supplier without any account on file is a warning.
+- `export-csv --suppliers`: the ERP supplier id from the register replaces the VAT id; suppliers that are not in the register are skipped.
+- `generate --supplier-register`: a register matching the synthetic invoices.
+- Fault `IBAN: replaced by another valid account` (invoice redirection) and `eval-review --suppliers`. Measured on the eval set: 383 of 461 injected errors flagged without a register, 436 of 461 with one (held out: 2519 and 2880 of 3041), no false alarms; CI gates at 0.83 and 0.94.
+- `extract --out` writes `_summary.json` with ok / review / failed counts and the fields that most often sent invoices to review.
+
+### Changed
+- The review-queue CI gate without a register drops from 0.88 to 0.83 because the new fault cannot be caught without one; the detection of the 18 earlier kinds is unchanged.
+- `export-csv` ignores JSON files whose name starts with `_` in the records folder.
+
 ## 0.3.0 — 2026-12-20
 
 Safe unattended runs (roadmap v0.4).
