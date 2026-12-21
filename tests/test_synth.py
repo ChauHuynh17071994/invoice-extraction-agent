@@ -116,3 +116,28 @@ def test_generated_identifiers_pass_the_finnish_validators():
         assert is_valid_payment_reference(inv.payment_reference)
         finnish += inv.supplier.vat_id.startswith("FI")
     assert finnish > 0
+
+
+def test_supplier_register_knows_every_generated_supplier_and_account():
+    from invoice_agent.suppliers import register_issues
+    from invoice_agent.synth import eval_set, supplier_register
+
+    items = eval_set()
+    register = supplier_register(items)
+    assert len({s.supplier_id for s in register.suppliers}) == len(register)
+    for item in items:
+        assert register_issues(item.invoice, register) == [], item.id
+
+
+def test_generate_writes_a_supplier_register(tmp_path, capsys):
+    from invoice_agent.cli import main
+    from invoice_agent.suppliers import SupplierRegister
+
+    path = tmp_path / "master" / "suppliers.csv"
+    assert (
+        main(["generate", str(tmp_path / "in"), "--count", "3", "--supplier-register", str(path)])
+        == 0
+    )
+    register = SupplierRegister.load(path)
+    assert 1 <= len(register) <= 3
+    assert "register of" in capsys.readouterr().err

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from .finnish import make_iban, make_reference, y_tunnus_check_digit
 from .schema import Invoice, LineItem, Party
+from .suppliers import Supplier, SupplierRegister, normalise_iban
 
 CENT = Decimal("0.01")
 
@@ -390,3 +391,25 @@ def write_items(out_dir: str | Path, items: list[SyntheticInvoice]) -> Path:
         )
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return out
+
+
+def supplier_register(items: list[SyntheticInvoice]) -> SupplierRegister:
+    """A supplier register that knows every supplier and bank account in ``items``.
+
+    Each generated invoice draws its own VAT id, so one register row per VAT id
+    (ERP ids ``S-1001``, ``S-1002``, ... in order of first appearance). This is the
+    "all is well" master data: extracting ``items`` against it raises no register issue.
+    """
+    rows: dict[str, tuple[str, set[str]]] = {}
+    for item in items:
+        party = item.invoice.supplier
+        key = party.vat_id or party.name
+        _, ibans = rows.setdefault(key, (party.name, set()))
+        if item.invoice.iban:
+            ibans.add(normalise_iban(item.invoice.iban))
+    return SupplierRegister(
+        [
+            Supplier(f"S-{1001 + n}", name, vat_id=key if key != name else "", ibans=frozenset(ib))
+            for n, (key, (name, ib)) in enumerate(rows.items())
+        ]
+    )
