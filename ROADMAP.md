@@ -78,7 +78,7 @@ Checks that need what the accounts-payable team already knows about its supplier
 - [x] ERP export uses the supplier id from the register instead of the VAT id
 - [x] `generate --supplier-register` writes a register that matches the synthetic invoices
 - [x] Fault: supplier bank account replaced by another valid IBAN (invoice redirection)
-- [ ] `eval-review --suppliers`: detection with and without the register, and a CI gate
+- [x] `eval-review --suppliers`: detection with and without the register, and a CI gate
 - [ ] Batch summary: `extract --out` writes `summary.json` with counts and the most common review reasons
 - [ ] README: supplier register section with measured numbers
 - [ ] Release 0.4.0: version bump and changelog

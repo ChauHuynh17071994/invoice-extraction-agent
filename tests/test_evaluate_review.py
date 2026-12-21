@@ -39,3 +39,22 @@ def test_cli_writes_reports_and_gates(tmp_path, capsys):
     assert "| **all** |" in (tmp_path / "eval-review.md").read_text()
     assert main([*argv, "--min-detection", "1.01"]) == 1
     assert "GATE FAILED" in capsys.readouterr().err
+
+
+def test_supplier_register_catches_the_redirected_account_without_false_alarms():
+    name = "IBAN: replaced by another valid account"
+    without = run_review_eval()
+    with_register = run_review_eval(register=True)
+    assert without["by_fault"][name]["flagged"] == 0  # every checksum and sum still passes
+    row = with_register["by_fault"][name]
+    assert row["injected"] > 0 and row["flagged"] == row["injected"]
+    assert with_register["false_alarms"] == {}
+    assert with_register["flagged"] > without["flagged"]
+
+
+def test_cli_suppliers_flag_writes_its_own_report(tmp_path):
+    argv = ["eval-review", "--held-out", "4", "--suppliers", "--out", str(tmp_path)]
+    assert main(argv) == 0
+    report = json.loads((tmp_path / "eval-review-suppliers.json").read_text())
+    assert report["supplier_register"] is True
+    assert "(with supplier register)" in (tmp_path / "eval-review-suppliers.md").read_text()

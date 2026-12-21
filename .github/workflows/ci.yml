@@ -45,6 +45,10 @@ jobs:
         # 383 of 461 = 0.831 measured: the two known blind spots in the README, plus the
         # redirected bank account, which only a supplier register can catch.
         run: invoice-agent eval-review --out reports --min-detection 0.83 --max-false-alarms 0
+      - name: Review queue gate with a supplier register
+        # 436 of 461 = 0.946 measured: the register also catches the redirected account and
+        # the swapped supplier/buyer names; the swapped line descriptions stay a blind spot.
+        run: invoice-agent eval-review --suppliers --out reports --min-detection 0.94 --max-false-alarms 0
       - name: Publish eval table
         if: always()
         run: cat reports/*.md >> "$GITHUB_STEP_SUMMARY"

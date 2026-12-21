@@ -142,7 +142,8 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 def _cmd_eval_review(args: argparse.Namespace) -> int:
     from .evaluate_review import held_out, run_review_eval, to_markdown, write_report
 
-    report = run_review_eval(held_out(args.held_out) if args.held_out else None)
+    items = held_out(args.held_out) if args.held_out else None
+    report = run_review_eval(items, register=args.suppliers)
     json_path, md_path = write_report(report, args.out)
     print(to_markdown(report))
     print(f"reports: {json_path}, {md_path}", file=sys.stderr)
@@ -282,6 +283,11 @@ def build_parser() -> argparse.ArgumentParser:
     rev.add_argument("--out", default="reports", help="folder for JSON + markdown reports")
     rev.add_argument(
         "--held-out", type=int, metavar="N", help="use N invoices outside the eval set instead"
+    )
+    rev.add_argument(
+        "--suppliers",
+        action="store_true",
+        help="also check against a supplier register that knows every supplier and account",
     )
     rev.add_argument("--min-detection", type=float, help="gate: share of errors flagged")
     rev.add_argument("--max-false-alarms", type=float, help="gate: share of good invoices flagged")
