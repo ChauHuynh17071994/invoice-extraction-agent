@@ -68,3 +68,11 @@ def test_supplier_register_from_env_flags_an_unknown_supplier(pdf_bytes, tmp_pat
     body = TestClient(create_app()).post("/extract", files={"file": ("a.pdf", data)}).json()
     assert body["needs_review"] is True
     assert any("not in the supplier register" in issue for issue in body["issues"])
+
+
+def test_empty_supplier_register_variable_means_no_register(pdf_bytes, monkeypatch):
+    # .env.example ships INVOICE_AGENT_SUPPLIERS= (empty); that must not try to open "".
+    _, data = pdf_bytes
+    monkeypatch.setenv("INVOICE_AGENT_SUPPLIERS", "")
+    body = TestClient(create_app()).post("/extract", files={"file": ("a.pdf", data)}).json()
+    assert body["ok"] and not body["needs_review"]

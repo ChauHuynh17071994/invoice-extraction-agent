@@ -40,7 +40,7 @@ def create_app(
     queue = ReviewQueue(Path(queue_path)) if queue_path else None
     # Loaded once at start-up, so a broken register stops the service instead of
     # silently letting every bank account through.
-    register_path = suppliers or os.environ.get("INVOICE_AGENT_SUPPLIERS")
+    register_path = suppliers or os.environ.get("INVOICE_AGENT_SUPPLIERS") or None
     register = SupplierRegister.load(register_path) if register_path else None
     app = FastAPI(title="invoice-extraction-agent", version=__version__)
 
