@@ -80,5 +80,5 @@ Checks that need what the accounts-payable team already knows about its supplier
 - [x] Fault: supplier bank account replaced by another valid IBAN (invoice redirection)
 - [x] `eval-review --suppliers`: detection with and without the register, and a CI gate
 - [x] Batch summary: `extract --out` writes `_summary.json` with counts and the most common review reasons
-- [ ] README: supplier register section with measured numbers
+- [x] README: supplier register section with measured numbers
 - [ ] Release 0.4.0: version bump and changelog

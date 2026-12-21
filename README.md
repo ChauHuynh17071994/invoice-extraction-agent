@@ -8,7 +8,7 @@ Accounts-payable teams still key supplier invoices into the ERP by hand. Every s
 
 ## Status
 
-v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) and v0.4 (safe unattended runs: credit notes, duplicate detection, review workflow) are complete. v0.2 (evaluation) is done except the measured Claude run, which needs an `ANTHROPIC_API_KEY` that CI does not have. See [ROADMAP.md](ROADMAP.md).
+v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) and v0.4 (safe unattended runs: credit notes, duplicate detection, review workflow) are complete; v0.5 (supplier master data) is in progress. v0.2 (evaluation) is done except the measured Claude run, which needs an `ANTHROPIC_API_KEY` that CI does not have. See [ROADMAP.md](ROADMAP.md).
 
 ## Features
 
@@ -19,6 +19,7 @@ v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) a
 - **Validation**: line `qty x unit_price = amount`, `sum(lines) = subtotal`, per-line VAT = `vat_total`, `subtotal + VAT = total`, due date after issue date, no future dates, and IBAN / Finnish VAT id / payment reference check digits. Every problem is reported, not just the first.
 - **Self-correction**: schema or validation errors go back to Claude as an `is_error` tool result in the same conversation; at most 2 retries, then the best attempt is returned with its remaining issues.
 - **Confidence and review queue**: each field scores 1.0 when its value is found in the PDF text and passes the checks, 0.5 when it cannot be found (possible hallucination) or is missing although the page suggests it is there, 0.2 when a check fails on it. Invoices with any field below 0.7 are appended to a JSONL review queue.
+- **Supplier register**: with `--suppliers suppliers.csv` an invoice from an unknown supplier, a renamed supplier, or one asking to be paid to a bank account that is not on file goes to review, and the ERP export uses the supplier's ERP id.
 - **Review workflow**: `invoice-agent review` lists the queue, approves an invoice (with corrections, re-checked before it is accepted) or rejects it, and logs every changed field.
 - **Credit notes**: recognised in English, Finnish and Swedish wording, stored and exported with negative amounts; a document type that disagrees with the wording goes to review.
 - **Untrusted input**: invoice text is passed to Claude as delimited data, CSV cells cannot start a spreadsheet formula, and an unreadable PDF fails alone instead of stopping the folder.
@@ -59,7 +60,8 @@ flowchart LR
     R --> V[validate_invoice]
     C --> V
     V -->|errors, retries left| C
-    V --> S[confidence per field]
+    V --> M[supplier register<br/>optional]
+    M --> S[confidence per field]
     S -->|all fields >= 0.7| OUT[JSON record]
     S -->|any field < 0.7| Q[(review queue JSONL)]
     Q -->|review approve, checks re-run| OUT
@@ -110,6 +112,28 @@ Two files, UTF-8 with BOM and `;` as delimiter so Excel opens them directly, joi
 The layout mirrors how an IFS Cloud supplier invoice is split into a header and items. The column names are this project's own, to be mapped once in an IFS external-file or data-migration template; they are not an official IFS file definition. Only records that passed validation and need no review are exported by default (`--include-review` to override), so the CSV is what could be posted without a person looking at it.
 
 An approval is refused while any check still fails. Decisions are appended to `review.decisions.jsonl` with the old and new value of each corrected field. A duplicate is the same supplier and invoice number, ignoring case and punctuation; `--ledger` remembers exported invoices between runs.
+
+## Supplier register
+
+The most expensive invoice error is not a misread digit but a correct reading of a doctored invoice: the supplier's name, numbers and layout are right, only the IBAN is new. The new account has valid check digits and every sum adds up, so nothing in the PDF can give it away. The ERP's supplier master can, because it lists the accounts each supplier has been paid to before.
+
+```bash
+# supplier_id;name;vat_id;ibans   (several accounts separated by |)
+invoice-agent generate samples/ --count 20 --supplier-register suppliers.csv   # fictional example
+invoice-agent extract samples/ --out out/ --review-queue review.jsonl --suppliers suppliers.csv
+invoice-agent export-csv out/ --csv-out erp/ --suppliers suppliers.csv
+```
+
+| finding | severity | effect |
+|---|---|---|
+| IBAN not among the supplier's accounts on file | error | `iban` confidence 0.2, review queue, not exported until a person approves it |
+| supplier (VAT id, or name when there is no VAT id) not in the register | warning | review queue; `export-csv` skips it, the ERP could not post it anyway |
+| VAT id on file under another name | warning | review queue |
+| supplier on file without any bank account | warning | review queue |
+
+Approving a bank-account finding in `invoice-agent review` means someone confirmed the account with the supplier through a known contact, not by replying to the email the invoice came in. Register findings are not sent back to Claude in the self-correction loop: re-reading the PDF cannot fix them. The API reads the register from `INVOICE_AGENT_SUPPLIERS` at start-up.
+
+`extract --out` also writes `_summary.json`: files ok, needing review and failed, and the fields that most often sent invoices to review.
 
 ## Docker
 
@@ -171,7 +195,7 @@ Before the Finnish labels were added (2026-12-05) the baseline scored 0.0% on th
 
 ### What the review queue catches
 
-Field accuracy says how often an extractor is right; `invoice-agent eval-review` measures what happens when it is wrong. It takes correct invoices, injects one known error at a time (`invoice_agent.faults`) and counts how many are flagged by the same validation and confidence scoring that production uses. Measured 2026-12-20, offline:
+Field accuracy says how often an extractor is right; `invoice-agent eval-review` measures what happens when it is wrong. It takes correct invoices, injects one known error at a time (`invoice_agent.faults`) and counts how many are flagged by the same validation and confidence scoring that production uses. Measured 2026-12-20, offline, with the first 18 kinds of error:
 
 | injected error | eval set (30 invoices) | held out (200 invoices) |
 |---|---|---|
@@ -197,9 +221,24 @@ How to read it:
 ```bash
 invoice-agent eval-review                    # eval set
 invoice-agent eval-review --held-out 200     # invoices outside the eval set
+invoice-agent eval-review --suppliers        # plus a supplier register that knows every supplier
 ```
 
-CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 70% (just under the measured baseline). It also fails if the review queue flags less than 88% of the injected errors or any correct invoice.
+#### With a supplier register
+
+A nineteenth fault, **IBAN replaced by another valid account**, models invoice redirection: the PDF itself carries the new account, so the text is changed too and grounding cannot notice. Measured 2026-12-21, offline, all 19 kinds:
+
+| | eval set (30), no register | eval set (30), register | held out (200), no register | held out (200), register |
+|---|---|---|---|---|
+| IBAN replaced by another valid account | 0 / 30 | 30 / 30 | 0 / 200 | 200 / 200 |
+| supplier and buyer names swapped | 0 / 23 | 23 / 23 | 0 / 161 | 161 / 161 |
+| line descriptions swapped | 0 / 25 | 0 / 25 | 0 / 160 | 0 / 160 |
+| all | 383 / 461 (83.1%) | 436 / 461 (94.6%) | 2519 / 3041 (82.8%) | 2880 / 3041 (94.7%) |
+| false alarms on correct invoices | 0 / 30 | 0 / 30 | 0 / 200 | 0 / 200 |
+
+The register in this measurement knows every supplier and account, so it shows what the checks can catch, not how often a real register is incomplete. A real one will raise warnings for new suppliers and new accounts that are legitimate; those are the cases a person should look at anyway.
+
+CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 70% (just under the measured baseline). It also fails if the review queue flags less than 83% of the injected errors without a supplier register (94% with one), or flags any correct invoice.
 
 ## License
 
