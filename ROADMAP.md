@@ -69,3 +69,16 @@ Things that go wrong when the pipeline runs over a folder of real supplier PDFs 
 - [x] Multi-page invoice coverage
   - [x] 90 line items over 3 pages through the offline pipeline
   - [x] Long invoices with Claude: enough output tokens, and a clear error when the answer is cut off
+
+## v0.5 — supplier master data
+Checks that need what the accounts-payable team already knows about its suppliers, not only what the PDF says. The costliest invoice fraud (a "new bank account" on an otherwise correct invoice) passes every checksum and every sum.
+- [ ] Supplier register: load a CSV of known suppliers (ERP supplier id, name, VAT id, bank accounts)
+- [ ] Register checks: unknown supplier, IBAN not on file for this supplier, name differs from the register
+- [ ] `extract --suppliers` / `INVOICE_AGENT_SUPPLIERS`: register issues lower the confidence and route to review
+- [ ] ERP export uses the supplier id from the register instead of the VAT id
+- [ ] `generate --supplier-register` writes a register that matches the synthetic invoices
+- [ ] Fault: supplier bank account replaced by another valid IBAN (invoice redirection)
+- [ ] `eval-review --suppliers`: detection with and without the register, and a CI gate
+- [ ] Batch summary: `extract --out` writes `summary.json` with counts and the most common review reasons
+- [ ] README: supplier register section with measured numbers
+- [ ] Release 0.4.0: version bump and changelog
