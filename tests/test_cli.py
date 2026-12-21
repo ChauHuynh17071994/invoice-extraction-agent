@@ -216,4 +216,4 @@ def test_export_csv_with_register_uses_erp_ids_and_skips_unknown_suppliers(tmp_p
         exported = list(csv.DictReader(fh, delimiter=";"))
     assert [r["invoice_no"] for r in exported] == [i.invoice.invoice_number for i in known]
     assert all(r["supplier_id"].startswith("S-") for r in exported)
-    assert f"{items[2].id}.json (supplier not in the register)" in capsys.readouterr().err
+    assert f"{items[2].id}.pdf (supplier not in the register)" in capsys.readouterr().err
