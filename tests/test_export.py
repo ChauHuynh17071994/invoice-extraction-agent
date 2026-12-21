@@ -98,3 +98,17 @@ def test_credit_notes_are_marked_and_negative_in_both_files():
     assert sum(Decimal(r["gross_amount"]) for r in headers) == 0
     assert sum(Decimal(r["net_amount"]) for r in items) == 0
     assert all(Decimal(r["quantity"]) > 0 for r in items)
+
+
+def test_register_supplier_id_replaces_the_vat_id_in_both_files():
+    from invoice_agent.suppliers import Supplier, SupplierRegister
+
+    inv = make_invoice(3).invoice
+    register = SupplierRegister([Supplier("S-1001", inv.supplier.name, inv.supplier.vat_id)])
+    options = ExportOptions(register=register)
+    assert header_row(inv, options)["supplier_id"] == "S-1001"
+    assert {row["supplier_id"] for row in item_rows(inv, options)} == {"S-1001"}
+    # Unknown supplier: falls back to the VAT id instead of inventing an id.
+    other = make_invoice(4).invoice
+    if other.supplier.vat_id != inv.supplier.vat_id:
+        assert header_row(other, options)["supplier_id"] == other.supplier.vat_id

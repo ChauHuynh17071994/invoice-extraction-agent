@@ -196,3 +196,24 @@ def test_unreadable_supplier_register_is_a_usage_error(tmp_path, capsys):
     bad.write_text("name;vat_id\nA;FI1\n", encoding="utf-8")
     assert main(["extract", str(tmp_path / "in"), "--suppliers", str(bad)]) == 2
     assert "missing column" in capsys.readouterr().err
+
+
+def test_export_csv_with_register_uses_erp_ids_and_skips_unknown_suppliers(tmp_path, capsys):
+    import csv
+
+    items = generate(tmp_path / "in", 3)
+    assert main(["extract", str(tmp_path / "in"), "--out", str(tmp_path / "out")]) == 0
+    known = [i for i in items if i.invoice.supplier.vat_id != items[2].invoice.supplier.vat_id]
+    rows = ["supplier_id;name;vat_id;ibans"] + [
+        f"S-{n};{i.invoice.supplier.name};{i.invoice.supplier.vat_id};" for n, i in enumerate(known)
+    ]
+    register = tmp_path / "suppliers.csv"
+    register.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    args = ["export-csv", str(tmp_path / "out"), "--csv-out", str(tmp_path / "erp")]
+    assert main([*args, "--suppliers", str(register)]) == 0
+    with (tmp_path / "erp" / "supplier_invoices.csv").open(encoding="utf-8-sig") as fh:
+        exported = list(csv.DictReader(fh, delimiter=";"))
+    assert [r["invoice_no"] for r in exported] == [i.invoice.invoice_number for i in known]
+    assert all(r["supplier_id"].startswith("S-") for r in exported)
+    assert f"{items[2].id}.json (supplier not in the register)" in capsys.readouterr().err

@@ -75,7 +75,7 @@ Checks that need what the accounts-payable team already knows about its supplier
 - [x] Supplier register: load a CSV of known suppliers (ERP supplier id, name, VAT id, bank accounts)
 - [x] Register checks: unknown supplier, IBAN not on file for this supplier, name differs from the register
 - [x] `extract --suppliers` / `INVOICE_AGENT_SUPPLIERS`: register issues lower the confidence and route to review
-- [ ] ERP export uses the supplier id from the register instead of the VAT id
+- [x] ERP export uses the supplier id from the register instead of the VAT id
 - [ ] `generate --supplier-register` writes a register that matches the synthetic invoices
 - [ ] Fault: supplier bank account replaced by another valid IBAN (invoice redirection)
 - [ ] `eval-review --suppliers`: detection with and without the register, and a CI gate

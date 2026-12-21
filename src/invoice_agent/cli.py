@@ -205,6 +205,11 @@ def _cmd_export_csv(args: argparse.Namespace) -> int:
             print(f"error: --tax-code expects RATE=CODE, got {pair!r}", file=sys.stderr)
             return 2
         tax_codes[rate] = code
+    try:
+        register = SupplierRegister.load(args.suppliers) if args.suppliers else None
+    except (OSError, RegisterError) as exc:
+        print(f"error: supplier register: {exc}", file=sys.stderr)
+        return 2
     invoices, skipped, seen = [], [], DuplicateFilter(args.ledger)
     for record in load_records(target):
         source = record.get("source", "?")
@@ -216,11 +221,15 @@ def _cmd_export_csv(args: argparse.Namespace) -> int:
             skipped.append(f"{source} (needs review)")
         else:
             invoice = Invoice.model_validate(record["invoice"])
-            if first := seen.check(invoice, source):
+            if register and not register.find(invoice.supplier.vat_id, invoice.supplier.name):
+                skipped.append(f"{source} (supplier not in the register)")
+            elif first := seen.check(invoice, source):
                 skipped.append(f"{source} (duplicate of {first})")
             else:
                 invoices.append(invoice)
-    options = ExportOptions(company=args.company, delimiter=args.delimiter, tax_codes=tax_codes)
+    options = ExportOptions(
+        company=args.company, delimiter=args.delimiter, tax_codes=tax_codes, register=register
+    )
     head, items = write_csv(invoices, args.csv_out, options)
     seen.save()
     for reason in skipped:
@@ -305,6 +314,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--ledger", help="JSONL file of exported invoices; skips ones exported by an earlier run"
     )
     exp.add_argument("--company", default="10", help="IFS company id")
+    exp.add_argument(
+        "--suppliers",
+        metavar="CSV",
+        help="supplier register: export its supplier_id, skip suppliers that are not in it",
+    )
     exp.add_argument("--delimiter", default=";")
     exp.add_argument(
         "--tax-code",

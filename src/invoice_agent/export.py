@@ -12,8 +12,8 @@ Conventions chosen for a clean import:
 - dates as ISO ``YYYY-MM-DD``; money with a ``.`` decimal point and two
   decimals; quantities without trailing zeros
 - ``;`` as the default delimiter (what Finnish Excel opens without a wizard)
-- the supplier is identified by its VAT id when the invoice has one, so the
-  ERP can match it to the supplier register
+- the supplier is identified by its ERP supplier id when a supplier register
+  is given, otherwise by its VAT id (or name) for the ERP to match
 - text taken from the PDF cannot start a spreadsheet formula (see ``_text``)
 - credit notes are ``document_type`` CREDIT with negative amounts, so the file
   sums to the net amount owed
@@ -30,6 +30,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from .schema import Invoice
+from .suppliers import SupplierRegister
 
 HEADER_COLUMNS = (
     "company",
@@ -91,9 +92,15 @@ class ExportOptions:
     delimiter: str = ";"
     tax_codes: Mapping[str, str] = field(default_factory=dict)
     """VAT rate (as printed, e.g. ``"25.5"``) -> IFS tax code."""
+    register: SupplierRegister | None = None
+    """Supplier master data; its ``supplier_id`` replaces the VAT id in the files."""
 
 
-def supplier_id(invoice: Invoice) -> str:
+def supplier_id(invoice: Invoice, register: SupplierRegister | None = None) -> str:
+    if register is not None:
+        known = register.find(invoice.supplier.vat_id, invoice.supplier.name)
+        if known is not None:
+            return known.supplier_id
     return invoice.supplier.vat_id or invoice.supplier.name
 
 
@@ -101,7 +108,7 @@ def header_row(invoice: Invoice, options: ExportOptions | None = None) -> dict[s
     options = options or ExportOptions()
     return {
         "company": options.company,
-        "supplier_id": _text(supplier_id(invoice)),
+        "supplier_id": _text(supplier_id(invoice, options.register)),
         "supplier_name": _text(invoice.supplier.name),
         "document_type": DOCUMENT_TYPES[invoice.document_type],
         "invoice_no": _text(invoice.invoice_number),
@@ -125,7 +132,7 @@ def item_rows(invoice: Invoice, options: ExportOptions | None = None) -> list[di
         rows.append(
             {
                 "company": options.company,
-                "supplier_id": _text(supplier_id(invoice)),
+                "supplier_id": _text(supplier_id(invoice, options.register)),
                 "invoice_no": _text(invoice.invoice_number),
                 "line_no": str(n),
                 "description": _text(line.description),
