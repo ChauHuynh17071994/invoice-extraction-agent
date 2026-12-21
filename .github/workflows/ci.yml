@@ -76,6 +76,15 @@ jobs:
             invoice-agent extract /data/in --out /data/out &&
             invoice-agent export-csv /data/out --csv-out /data/erp &&
             test "$(wc -l < /data/erp/supplier_invoices.csv)" = 4'
+      - name: Supplier register inside the image (known suppliers pass, a wrong account is held)
+        run: |
+          docker run --rm "$IMAGE" sh -c '
+            invoice-agent generate /data/in --count 3 --supplier-register /data/suppliers.csv &&
+            invoice-agent extract /data/in --out /data/out --suppliers /data/suppliers.csv &&
+            grep -q "\"needs_review\": 0" /data/out/_summary.json &&
+            sed -i "s/FI[0-9]\{16\}/FI3715903000000103/g" /data/suppliers.csv &&
+            invoice-agent extract /data/in --out /data/out2 --suppliers /data/suppliers.csv &&
+            grep -q "\"needs_review\": 3" /data/out2/_summary.json'
       - name: API answers /health and POST /extract
         run: |
           docker run -d --name api -p 8000:8000 "$IMAGE"
