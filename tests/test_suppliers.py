@@ -55,3 +55,70 @@ def test_round_trips_through_csv(tmp_path):
     path.write_text(register.to_csv(), encoding="utf-8")
     again = SupplierRegister.load(path)
     assert again.suppliers == register.suppliers
+
+
+def _invoice(**changes):
+    from datetime import date
+    from decimal import Decimal
+
+    from invoice_agent.schema import Invoice, LineItem, Party
+
+    data = {
+        "supplier": Party(name="Pohjola Tools Oy", vat_id="FI07375462"),
+        "invoice_number": "INV-1",
+        "issue_date": date(2026, 3, 1),
+        "line_items": [
+            LineItem(
+                description="Wrench",
+                quantity=Decimal(1),
+                unit_price=Decimal(10),
+                vat_rate=Decimal("25.5"),
+                amount=Decimal(10),
+            )
+        ],
+        "subtotal": Decimal(10),
+        "vat_total": Decimal("2.55"),
+        "total": Decimal("12.55"),
+        "iban": "FI2112345600000785",
+    }
+    data.update(changes)
+    return Invoice(**data)
+
+
+def test_known_supplier_with_known_iban_has_no_issues():
+    from invoice_agent.suppliers import register_issues
+
+    assert register_issues(_invoice(), SupplierRegister.from_csv(REGISTER)) == []
+
+
+def test_iban_not_on_file_is_an_error_on_iban():
+    from invoice_agent.schema import Party
+    from invoice_agent.suppliers import register_issues
+
+    register = SupplierRegister.from_csv(REGISTER)
+    # Valid checksum, but not one of Pohjola's accounts: an invoice redirection.
+    issues = register_issues(_invoice(iban="FI37 1590 3000 0001 03"), register)
+    assert [(i.field, i.severity) for i in issues] == [("iban", "error")]
+    assert "not on file for Pohjola Tools Oy" in issues[0].message
+    # No VAT id: matched by name, same rule.
+    no_vat = _invoice(supplier=Party(name="Pohjola Tools Oy"), iban="FI3715903000000103")
+    assert [i.field for i in register_issues(no_vat, register)] == ["iban"]
+
+
+def test_unknown_supplier_renamed_supplier_and_no_account_on_file_are_warnings():
+    from invoice_agent.schema import Party
+    from invoice_agent.suppliers import register_issues
+
+    register = SupplierRegister.from_csv(REGISTER)
+    unknown = register_issues(_invoice(supplier=Party(name="New Co Oy", vat_id="FI1")), register)
+    assert [(i.field, i.severity) for i in unknown] == [("supplier.vat_id", "warning")]
+
+    renamed = _invoice(supplier=Party(name="Pohjola Tooling Oy", vat_id="FI07375462"))
+    assert [(i.field, i.severity) for i in register_issues(renamed, register)] == [
+        ("supplier.name", "warning")
+    ]
+
+    shop = _invoice(supplier=Party(name="Corner Shop"))
+    assert [(i.field, i.severity) for i in register_issues(shop, register)] == [("iban", "warning")]
+    # No IBAN printed at all: nothing to compare.
+    assert register_issues(_invoice(supplier=Party(name="Corner Shop"), iban=None), register) == []

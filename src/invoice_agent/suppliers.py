@@ -22,6 +22,12 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+from .validation import Issue
+
+if TYPE_CHECKING:
+    from .schema import Invoice
 
 REQUIRED_COLUMNS = ("supplier_id", "name")
 _LEGAL_FORMS = re.compile(r"\b(oy|oyj|ab|ltd|limited|gmbh|as|a/s|aps|inc|llc|ky|tmi)\b\.?")
@@ -130,3 +136,55 @@ class SupplierRegister:
         for s in self.suppliers:
             writer.writerow([s.supplier_id, s.name, s.vat_id, " | ".join(sorted(s.ibans))])
         return buf.getvalue()
+
+
+def register_issues(invoice: Invoice, register: SupplierRegister) -> list[Issue]:
+    """Compare the invoice with the register.
+
+    - supplier not in the register: warning (a new supplier needs onboarding first)
+    - IBAN not among the accounts on file: **error**. Every checksum passes on a
+      redirected invoice, so this is the only check that can stop the payment.
+      Approving it in ``invoice-agent review`` is the person confirming the new
+      account with the supplier (by phone, not by replying to the invoice email).
+    - supplier on file without any bank account, or a different name for the same
+      VAT id: warning
+
+    These are not sent back to Claude: re-reading the PDF cannot fix them.
+    """
+    party = invoice.supplier
+    supplier = register.find(party.vat_id, party.name)
+    field = "supplier.vat_id" if party.vat_id else "supplier.name"
+    if supplier is None:
+        return [
+            Issue(
+                field,
+                f"supplier {party.name} ({party.vat_id or 'no VAT id'}) "
+                "is not in the supplier register",
+                severity="warning",
+            )
+        ]
+    issues: list[Issue] = []
+    if party.vat_id and normalise_name(party.name) != normalise_name(supplier.name):
+        issues.append(
+            Issue(
+                "supplier.name",
+                f"VAT id {party.vat_id} belongs to {supplier.name} in the register, "
+                f"but the invoice says {party.name}",
+                severity="warning",
+            )
+        )
+    iban = normalise_iban(invoice.iban)
+    if iban and not supplier.ibans:
+        issues.append(
+            Issue("iban", f"no bank account on file for {supplier.name}", severity="warning")
+        )
+    elif iban and iban not in supplier.ibans:
+        issues.append(
+            Issue(
+                "iban",
+                f"IBAN {iban} is not on file for {supplier.name} "
+                f"({len(supplier.ibans)} known account(s)); confirm it with the supplier "
+                "before paying",
+            )
+        )
+    return issues
