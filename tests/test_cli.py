@@ -237,3 +237,48 @@ def test_extract_writes_a_batch_summary_that_export_ignores(tmp_path, capsys):
 
     main(["export-csv", str(out), "--csv-out", str(tmp_path / "erp"), "--include-review"])
     assert "?" not in capsys.readouterr().err  # the summary is not read as a record
+
+
+def _po_text_files(tmp_path):
+    """Two invoices as text with a PO number; the second bills its first line too dear."""
+    from invoice_agent.pdf_text import pdf_to_text
+
+    items = generate(tmp_path / "pdf", 2)
+    folder = tmp_path / "in"
+    folder.mkdir()
+    rows = ["po_number;supplier_vat_id;currency;description;quantity;unit_price"]
+    for n, item in enumerate(items):
+        inv = item.invoice
+        text = pdf_to_text(tmp_path / "pdf" / f"{item.id}.pdf").text
+        (folder / f"{item.id}.txt").write_text(f"{text}\nPO number: PO-{n}\n", encoding="utf-8")
+        for line in inv.line_items:
+            price = line.unit_price - 1 if n == 1 and line is inv.line_items[0] else line.unit_price
+            rows.append(
+                f"PO-{n};{inv.supplier.vat_id};{inv.currency};{line.description};"
+                f"{line.quantity};{price}"
+            )
+    orders = tmp_path / "orders.csv"
+    orders.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return items, folder, orders
+
+
+def test_extract_with_purchase_orders_reviews_a_price_above_the_order(tmp_path, capsys):
+    items, folder, orders = _po_text_files(tmp_path)
+    out = tmp_path / "out"
+    assert main(["extract", str(folder), "--out", str(out), "--purchase-orders", str(orders)]) == 0
+    good = json.loads((out / f"{items[0].id}.json").read_text())
+    dear = json.loads((out / f"{items[1].id}.json").read_text())
+    assert good["invoice"]["po_number"] == "PO-0"
+    assert good["ok"] and not good["needs_review"]
+    assert good["confidence"]["po_number"] == 1.0
+    assert not dear["ok"] and dear["needs_review"]
+    assert dear["confidence"]["line_items.0"] == 0.2
+    assert any("above the ordered" in issue for issue in dear["issues"])
+
+
+def test_unreadable_purchase_orders_are_a_usage_error(tmp_path, capsys):
+    generate(tmp_path / "in", 1)
+    bad = tmp_path / "orders.csv"
+    bad.write_text("po_number;description\nPO-1;Desk\n", encoding="utf-8")
+    assert main(["extract", str(tmp_path / "in"), "--purchase-orders", str(bad)]) == 2
+    assert "purchase orders are missing column" in capsys.readouterr().err

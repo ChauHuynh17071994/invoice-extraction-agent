@@ -41,6 +41,7 @@ SCALAR_FIELDS = (
     "total",
     "payment_reference",
     "iban",
+    "po_number",
 )
 _PRINTED_DATE = re.compile(
     r"(?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{4}|\d{1,2} [A-Z][a-z]{2} \d{4})(?!\d)"

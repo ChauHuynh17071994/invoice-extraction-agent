@@ -5,7 +5,8 @@
 
 Configuration via env vars: ``INVOICE_AGENT_EXTRACTOR`` (``regex`` default, or
 ``claude``), ``INVOICE_AGENT_MODEL``, ``INVOICE_AGENT_REVIEW_QUEUE`` (path of
-the JSONL review queue) and ``INVOICE_AGENT_SUPPLIERS`` (supplier register CSV).
+the JSONL review queue), ``INVOICE_AGENT_SUPPLIERS`` (supplier register CSV) and
+``INVOICE_AGENT_PURCHASE_ORDERS`` (open purchase order lines CSV).
 Needs the ``api`` extra.
 """
 
@@ -22,6 +23,7 @@ from . import __version__
 from .cli import make_extractor
 from .extractors import Extractor
 from .pdf_text import NoTextLayerError, pdf_to_text
+from .purchase_orders import PurchaseOrderRegister
 from .review import ReviewQueue
 from .service import build_record
 from .suppliers import SupplierRegister
@@ -33,6 +35,7 @@ def create_app(
     extractor_factory: Callable[[], Extractor] | None = None,
     review_queue: str | Path | None = None,
     suppliers: str | Path | None = None,
+    purchase_orders: str | Path | None = None,
 ) -> FastAPI:
     name = os.environ.get("INVOICE_AGENT_EXTRACTOR", "regex")
     factory = extractor_factory or (lambda: make_extractor(name))
@@ -42,6 +45,8 @@ def create_app(
     # silently letting every bank account through.
     register_path = suppliers or os.environ.get("INVOICE_AGENT_SUPPLIERS") or None
     register = SupplierRegister.load(register_path) if register_path else None
+    orders_path = purchase_orders or os.environ.get("INVOICE_AGENT_PURCHASE_ORDERS") or None
+    orders = PurchaseOrderRegister.load(orders_path) if orders_path else None
     app = FastAPI(title="invoice-extraction-agent", version=__version__)
 
     @app.get("/health")
@@ -62,7 +67,12 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         record = build_record(
-            file.filename or "upload.pdf", text, factory(), queue=queue, register=register
+            file.filename or "upload.pdf",
+            text,
+            factory(),
+            queue=queue,
+            register=register,
+            orders=orders,
         )
         if "error" in record:
             raise HTTPException(422, record["error"])

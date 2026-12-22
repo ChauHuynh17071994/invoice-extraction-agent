@@ -72,7 +72,6 @@ def test_normalise_po():
 # --- matching -------------------------------------------------------------
 
 
-
 def _invoice(**update) -> Invoice:
     lines = update.pop(
         "lines",

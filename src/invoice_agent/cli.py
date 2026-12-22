@@ -20,6 +20,7 @@ from . import __version__
 from .extractors import Extractor, RegexExtractor
 from .pdf_text import pdf_to_text
 from .pipeline import MAX_RETRIES
+from .purchase_orders import PurchaseOrderError, PurchaseOrderRegister
 from .review import ReviewQueue
 from .service import build_record, failed_record, summarise
 from .suppliers import RegisterError, SupplierRegister
@@ -57,13 +58,14 @@ def extract_file(
     max_retries: int = MAX_RETRIES,
     queue: ReviewQueue | None = None,
     register: SupplierRegister | None = None,
+    orders: PurchaseOrderRegister | None = None,
 ) -> dict[str, Any]:
     """One record per file; an unreadable file is a failed record, not a crash of the batch."""
     try:
         text = read_text(path)
     except (ValueError, OSError) as exc:  # corrupt, encrypted, scanned, not UTF-8, no permission
         return failed_record(path.name, extractor, str(exc))
-    return build_record(path.name, text, extractor, max_retries, queue, register)
+    return build_record(path.name, text, extractor, max_retries, queue, register, orders)
 
 
 def _cmd_extract(args: argparse.Namespace) -> int:
@@ -77,12 +79,17 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     except (OSError, RegisterError) as exc:
         print(f"error: supplier register: {exc}", file=sys.stderr)
         return 2
+    try:
+        orders = PurchaseOrderRegister.load(args.purchase_orders) if args.purchase_orders else None
+    except (OSError, PurchaseOrderError) as exc:
+        print(f"error: purchase orders: {exc}", file=sys.stderr)
+        return 2
     extractor = make_extractor(args.extractor, args.model)
     queue = ReviewQueue(Path(args.review_queue)) if args.review_queue else None
     out_dir = Path(args.out) if args.out else None
     records = []
     for path in files:
-        record = extract_file(path, extractor, args.max_retries, queue, register)
+        record = extract_file(path, extractor, args.max_retries, queue, register, orders)
         records.append(record)
         rendered = json.dumps(record, indent=2, ensure_ascii=False)
         if out_dir:
@@ -277,6 +284,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="CSV",
         help="supplier register (supplier_id;name;vat_id;ibans): unknown suppliers and "
         "bank accounts not on file go to review",
+    )
+    ext.add_argument(
+        "--purchase-orders",
+        metavar="CSV",
+        help="open order lines (po_number;supplier_vat_id;currency;description;quantity;"
+        "unit_price): invoices that do not match their order go to review",
     )
     ext.set_defaults(func=_cmd_extract)
 

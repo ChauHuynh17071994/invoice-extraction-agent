@@ -7,6 +7,7 @@ from typing import Any
 
 from .extractors import ExtractionError, Extractor
 from .pipeline import MAX_RETRIES, run_extraction
+from .purchase_orders import PurchaseOrderRegister, po_issues
 from .review import ReviewQueue, low_confidence, triage
 from .suppliers import SupplierRegister, register_issues
 
@@ -22,12 +23,13 @@ def build_record(
     max_retries: int = MAX_RETRIES,
     queue: ReviewQueue | None = None,
     register: SupplierRegister | None = None,
+    orders: PurchaseOrderRegister | None = None,
 ) -> dict[str, Any]:
     """Extract, validate, score confidence and (optionally) queue for review.
 
     With a supplier ``register`` the invoice is also compared with the supplier master
     data after extraction; those issues count like validation issues for the confidence,
-    the review queue and ``ok``.
+    the review queue and ``ok``. The same goes for the purchase order match with ``orders``.
     """
     try:
         result = run_extraction(extractor, text, max_retries=max_retries)
@@ -35,6 +37,8 @@ def build_record(
         return failed_record(source, extractor, str(exc))
     if register is not None:
         result.issues = [*result.issues, *register_issues(result.invoice, register)]
+    if orders is not None:
+        result.issues = [*result.issues, *po_issues(result.invoice, orders)]
     scores, needs_review = triage(source, result, text, queue)
     return {
         "source": source,

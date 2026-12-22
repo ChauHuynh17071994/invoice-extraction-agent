@@ -76,3 +76,23 @@ def test_empty_supplier_register_variable_means_no_register(pdf_bytes, monkeypat
     monkeypatch.setenv("INVOICE_AGENT_SUPPLIERS", "")
     body = TestClient(create_app()).post("/extract", files={"file": ("a.pdf", data)}).json()
     assert body["ok"] and not body["needs_review"]
+
+
+def test_purchase_orders_from_env_flag_an_invoice_without_po(pdf_bytes, tmp_path, monkeypatch):
+    _, data = pdf_bytes
+    orders = tmp_path / "orders.csv"
+    orders.write_text(
+        "po_number;supplier_vat_id;currency;description;quantity;unit_price\n"
+        "PO-1;FI07375462;EUR;Desk;1;100\n"
+    )
+    monkeypatch.setenv("INVOICE_AGENT_PURCHASE_ORDERS", str(orders))
+    body = TestClient(create_app()).post("/extract", files={"file": ("a.pdf", data)}).json()
+    assert body["needs_review"] is True
+    assert "po_number: no purchase order number on the invoice" in body["issues"]
+
+
+def test_empty_purchase_orders_variable_means_no_match(pdf_bytes, monkeypatch):
+    _, data = pdf_bytes
+    monkeypatch.setenv("INVOICE_AGENT_PURCHASE_ORDERS", "")
+    body = TestClient(create_app()).post("/extract", files={"file": ("a.pdf", data)}).json()
+    assert body["ok"] and not body["needs_review"]
