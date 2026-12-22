@@ -21,7 +21,7 @@ from . import __version__
 from .extractors import Extractor, RegexExtractor
 from .pdf_text import pdf_to_text
 from .pipeline import MAX_RETRIES
-from .purchase_orders import PurchaseOrderError, PurchaseOrderRegister
+from .purchase_orders import BilledLedger, PurchaseOrderError, PurchaseOrderRegister
 from .review import ReviewQueue
 from .service import build_record, failed_record, summarise
 from .suppliers import RegisterError, SupplierRegister
@@ -60,13 +60,14 @@ def extract_file(
     queue: ReviewQueue | None = None,
     register: SupplierRegister | None = None,
     orders: PurchaseOrderRegister | None = None,
+    billed: BilledLedger | None = None,
 ) -> dict[str, Any]:
     """One record per file; an unreadable file is a failed record, not a crash of the batch."""
     try:
         text = read_text(path)
     except (ValueError, OSError) as exc:  # corrupt, encrypted, scanned, not UTF-8, no permission
         return failed_record(path.name, extractor, str(exc))
-    return build_record(path.name, text, extractor, max_retries, queue, register, orders)
+    return build_record(path.name, text, extractor, max_retries, queue, register, orders, billed)
 
 
 def _cmd_extract(args: argparse.Namespace) -> int:
@@ -85,12 +86,16 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     except (OSError, PurchaseOrderError) as exc:
         print(f"error: purchase orders: {exc}", file=sys.stderr)
         return 2
+    if args.po_ledger and orders is None:
+        print("error: --po-ledger needs --purchase-orders", file=sys.stderr)
+        return 2
+    billed = BilledLedger(args.po_ledger) if args.po_ledger else None
     extractor = make_extractor(args.extractor, args.model)
     queue = ReviewQueue(Path(args.review_queue)) if args.review_queue else None
     out_dir = Path(args.out) if args.out else None
     records = []
     for path in files:
-        record = extract_file(path, extractor, args.max_retries, queue, register, orders)
+        record = extract_file(path, extractor, args.max_retries, queue, register, orders, billed)
         records.append(record)
         rendered = json.dumps(record, indent=2, ensure_ascii=False)
         if out_dir:
@@ -274,6 +279,7 @@ def _cmd_export_csv(args: argparse.Namespace) -> int:
         print(f"error: supplier register: {exc}", file=sys.stderr)
         return 2
     invoices, skipped, seen = [], [], DuplicateFilter(args.ledger)
+    billed = BilledLedger(args.po_ledger) if args.po_ledger else None
     for record in load_records(target):
         source = record.get("source", "?")
         if "invoice" not in record:
@@ -290,11 +296,15 @@ def _cmd_export_csv(args: argparse.Namespace) -> int:
                 skipped.append(f"{source} (duplicate of {first})")
             else:
                 invoices.append(invoice)
+                if billed is not None:
+                    billed.record(invoice, source)
     options = ExportOptions(
         company=args.company, delimiter=args.delimiter, tax_codes=tax_codes, register=register
     )
     head, items = write_csv(invoices, args.csv_out, options)
     seen.save()
+    if billed is not None:
+        billed.save()
     for reason in skipped:
         print(f"skipped {reason}", file=sys.stderr)
     print(f"exported {len(invoices)} invoices to {head} and {items}", file=sys.stderr)
@@ -327,6 +337,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="CSV",
         help="open order lines (po_number;supplier_vat_id;currency;description;quantity;"
         "unit_price): invoices that do not match their order go to review",
+    )
+    ext.add_argument(
+        "--po-ledger",
+        metavar="JSONL",
+        help="units billed on earlier invoices (written by export-csv --po-ledger); "
+        "they count towards the ordered quantity",
     )
     ext.set_defaults(func=_cmd_extract)
 
@@ -399,6 +415,12 @@ def build_parser() -> argparse.ArgumentParser:
     exp.add_argument("--csv-out", default="erp-export", help="folder for the two CSV files")
     exp.add_argument(
         "--ledger", help="JSONL file of exported invoices; skips ones exported by an earlier run"
+    )
+    exp.add_argument(
+        "--po-ledger",
+        metavar="JSONL",
+        help="append the units of exported invoices per purchase order line, for "
+        "extract --po-ledger",
     )
     exp.add_argument("--company", default="10", help="IFS company id")
     exp.add_argument(

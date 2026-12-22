@@ -6,7 +6,8 @@
 Configuration via env vars: ``INVOICE_AGENT_EXTRACTOR`` (``regex`` default, or
 ``claude``), ``INVOICE_AGENT_MODEL``, ``INVOICE_AGENT_REVIEW_QUEUE`` (path of
 the JSONL review queue), ``INVOICE_AGENT_SUPPLIERS`` (supplier register CSV) and
-``INVOICE_AGENT_PURCHASE_ORDERS`` (open purchase order lines CSV).
+``INVOICE_AGENT_PURCHASE_ORDERS`` (open purchase order lines CSV) with
+``INVOICE_AGENT_PO_LEDGER`` (units billed so far, from ``export-csv --po-ledger``).
 Needs the ``api`` extra.
 """
 
@@ -23,7 +24,7 @@ from . import __version__
 from .cli import make_extractor
 from .extractors import Extractor
 from .pdf_text import NoTextLayerError, pdf_to_text
-from .purchase_orders import PurchaseOrderRegister
+from .purchase_orders import BilledLedger, PurchaseOrderRegister
 from .review import ReviewQueue
 from .service import build_record
 from .suppliers import SupplierRegister
@@ -47,6 +48,8 @@ def create_app(
     register = SupplierRegister.load(register_path) if register_path else None
     orders_path = purchase_orders or os.environ.get("INVOICE_AGENT_PURCHASE_ORDERS") or None
     orders = PurchaseOrderRegister.load(orders_path) if orders_path else None
+    billed_path = os.environ.get("INVOICE_AGENT_PO_LEDGER") or None
+    billed_path = billed_path if orders is not None else None
     app = FastAPI(title="invoice-extraction-agent", version=__version__)
 
     @app.get("/health")
@@ -73,6 +76,8 @@ def create_app(
             queue=queue,
             register=register,
             orders=orders,
+            # Re-read per request: export-csv appends to it while the service runs.
+            billed=BilledLedger(billed_path) if billed_path else None,
         )
         if "error" in record:
             raise HTTPException(422, record["error"])

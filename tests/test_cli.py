@@ -282,3 +282,28 @@ def test_unreadable_purchase_orders_are_a_usage_error(tmp_path, capsys):
     bad.write_text("po_number;description\nPO-1;Desk\n", encoding="utf-8")
     assert main(["extract", str(tmp_path / "in"), "--purchase-orders", str(bad)]) == 2
     assert "purchase orders are missing column" in capsys.readouterr().err
+
+
+def test_po_ledger_catches_an_order_billed_a_second_time(tmp_path, capsys):
+    folder, orders, ledger = tmp_path / "in", tmp_path / "orders.csv", tmp_path / "billed.jsonl"
+    assert main(["generate", str(folder), "--count", "2", "--purchase-orders", str(orders)]) == 0
+    first = ["extract", str(folder), "--out", str(tmp_path / "out1")]
+    assert main([*first, "--purchase-orders", str(orders), "--po-ledger", str(ledger)]) == 0
+    export = ["export-csv", str(tmp_path / "out1"), "--csv-out", str(tmp_path / "erp")]
+    assert main([*export, "--po-ledger", str(ledger)]) == 0
+    assert ledger.read_text().count("\n") >= 2
+
+    # The same invoices (say, resent with new numbers) now bill the orders a second time.
+    again = ["extract", str(folder), "--out", str(tmp_path / "out2")]
+    assert main([*again, "--purchase-orders", str(orders), "--po-ledger", str(ledger)]) == 0
+    summary = json.loads((tmp_path / "out2" / "_summary.json").read_text())
+    assert summary["needs_review"] == 2
+    record = json.loads((tmp_path / "out2" / "inv-001.json").read_text())
+    assert any("on earlier invoices" in issue for issue in record["issues"])
+
+
+def test_po_ledger_without_purchase_orders_is_a_usage_error(tmp_path, capsys):
+    generate(tmp_path / "in", 1)
+    args = ["extract", str(tmp_path / "in"), "--po-ledger", str(tmp_path / "b.jsonl")]
+    assert main(args) == 2
+    assert "--po-ledger needs --purchase-orders" in capsys.readouterr().err

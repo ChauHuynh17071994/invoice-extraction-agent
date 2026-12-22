@@ -96,3 +96,24 @@ def test_empty_purchase_orders_variable_means_no_match(pdf_bytes, monkeypatch):
     monkeypatch.setenv("INVOICE_AGENT_PURCHASE_ORDERS", "")
     body = TestClient(create_app()).post("/extract", files={"file": ("a.pdf", data)}).json()
     assert body["ok"] and not body["needs_review"]
+
+
+def test_po_ledger_from_env_is_read_on_every_request(tmp_path, monkeypatch):
+    from invoice_agent.synth import purchase_orders, with_purchase_order
+
+    item = with_purchase_order(make_invoice(6), "PO-4500001")
+    data = render_pdf(item, tmp_path / "po.pdf").read_bytes()
+    orders, ledger = tmp_path / "orders.csv", tmp_path / "billed.jsonl"
+    orders.write_text(purchase_orders([item]).to_csv())
+    monkeypatch.setenv("INVOICE_AGENT_PURCHASE_ORDERS", str(orders))
+    monkeypatch.setenv("INVOICE_AGENT_PO_LEDGER", str(ledger))
+    client = TestClient(create_app())
+    assert client.post("/extract", files={"file": ("a.pdf", data)}).json()["ok"] is True
+
+    from invoice_agent.purchase_orders import BilledLedger
+
+    billed = BilledLedger(ledger)  # what export-csv --po-ledger does after posting
+    billed.record(item.invoice, "a.pdf")
+    billed.save()
+    body = client.post("/extract", files={"file": ("b.pdf", data)}).json()
+    assert body["needs_review"] is True and body["ok"] is False
