@@ -95,4 +95,4 @@ Accounts payable pays an invoice only when it matches what was ordered (two-way 
 - [x] ERP export: `po_number` column on the header row
 - [x] CI gate for `eval-po` and a Docker smoke test
 - [x] README: purchase order section with measured numbers
-- [ ] Release 0.5.0: version bump and changelog
+- [x] Release 0.5.0: version bump and changelog

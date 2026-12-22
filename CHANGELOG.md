@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0 — 2026-12-22
+
+Purchase order matching (roadmap v0.6).
+
+### Added
+- `Invoice.po_number`; the regex baseline reads `PO number`, `Purchase order`, `Your order no`, `Tilausnumero` and similar labels, and the Claude prompt asks for it.
+- `invoice_agent.purchase_orders`: load open order lines from CSV (`po_number;supplier_vat_id;currency;description;quantity;unit_price`) and match an invoice against its order. A unit price more than 0.5 % above the order, more units than ordered, another supplier's order or another currency is an error; a missing or unknown PO number and a line that is not on the order are warnings.
+- `extract --purchase-orders` and `INVOICE_AGENT_PURCHASE_ORDERS` for the API: mismatches lower the confidence and route the invoice to review.
+- `generate --purchase-orders`: prints a PO number on each synthetic invoice and writes the matching orders.
+- `invoice-agent eval-po`: seeded billing deviations rendered to PDF and run through the offline pipeline. Measured: 176 of 176 deviations flagged on the eval set (1024 of 1024 on 200 held-out invoices), no false alarms on matching invoices, partial deliveries, lower prices or prices within the tolerance; CI gate.
+
+### Changed
+- `supplier_invoices.csv` has a new last column, `po_number` (empty when the invoice cites no order).
+- `po_number` is scored for confidence like the other header fields.
+
+### Known gaps
+- Units billed on earlier invoices against the same order are not tracked, so a second invoice for the full quantity passes the match.
+
 ## 0.4.0 — 2026-12-21
 
 Supplier master data (roadmap v0.5).
