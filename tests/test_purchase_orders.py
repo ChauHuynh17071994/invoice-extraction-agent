@@ -6,7 +6,9 @@ from invoice_agent.purchase_orders import (
     PurchaseOrderError,
     PurchaseOrderRegister,
     normalise_po,
+    po_issues,
 )
+from invoice_agent.schema import Invoice
 
 CSV = """\
 po_number;supplier_vat_id;currency;description;quantity;unit_price
@@ -65,3 +67,88 @@ def test_rejects_unusable_files(text, message):
 def test_normalise_po():
     assert normalise_po(" po 45 00012 ") == normalise_po("PO-4500012") == "PO4500012"
     assert normalise_po(None) == ""
+
+
+# --- matching -------------------------------------------------------------
+
+
+
+def _invoice(**update) -> Invoice:
+    lines = update.pop(
+        "lines",
+        [("Torque wrench", "10", "45.50"), ("Safety gloves (pair)", "40", "6.90")],
+    )
+    items = [
+        {
+            "description": d,
+            "quantity": q,
+            "unit_price": p,
+            "vat_rate": "25.5",
+            "amount": str(Decimal(q) * Decimal(p)),
+        }
+        for d, q, p in lines
+    ]
+    subtotal = sum(Decimal(i["amount"]) for i in items)
+    data = {
+        "supplier": {"name": "Pohjola Tools Oy", "vat_id": "FI07375462"},
+        "invoice_number": "INV-1",
+        "issue_date": "2026-11-02",
+        "line_items": items,
+        "subtotal": str(subtotal),
+        "vat_total": "0",
+        "total": str(subtotal),
+        "po_number": "PO-4500012",
+    }
+    return Invoice.model_validate(data | update)
+
+
+REG = PurchaseOrderRegister.from_csv(CSV)
+
+
+def _found(invoice: Invoice) -> list[tuple[str, str]]:
+    return [(i.field, i.severity) for i in po_issues(invoice, REG)]
+
+
+def test_invoice_that_matches_its_order_has_no_issues():
+    assert po_issues(_invoice(), REG) == []
+    assert po_issues(_invoice(lines=[("Torque wrench", "4", "45.50")]), REG) == []  # partial
+
+
+def test_missing_or_unknown_po_is_a_warning():
+    assert _found(_invoice(po_number=None)) == [("po_number", "warning")]
+    assert _found(_invoice(po_number="PO-999")) == [("po_number", "warning")]
+
+
+def test_po_of_another_supplier_or_currency_is_an_error():
+    other = {"name": "Nordbyte Consulting AB", "vat_id": "SE556677889901"}
+    assert _found(_invoice(supplier=other)) == [("po_number", "error")]
+    assert _found(_invoice(currency="SEK")) == [("currency", "error")]
+
+
+def test_price_above_the_order_is_an_error_within_tolerance_is_not():
+    assert _found(_invoice(lines=[("Torque wrench", "10", "47.00")])) == [
+        ("line_items.0.unit_price", "error")
+    ]
+    assert _found(_invoice(lines=[("Torque wrench", "10", "45.70")])) == []  # +0.44 %
+    assert _found(_invoice(lines=[("Torque wrench", "10", "39.00")])) == []  # cheaper is fine
+
+
+def test_quantity_above_the_order_is_counted_over_all_lines():
+    assert _found(_invoice(lines=[("Torque wrench", "12", "45.50")])) == [
+        ("line_items.0.quantity", "error")
+    ]
+    split = [("Torque wrench", "6", "45.50"), ("torque  wrench", "6", "45.50")]
+    assert _found(_invoice(lines=split)) == [("line_items.1.quantity", "error")]
+
+
+def test_line_not_on_the_order_is_a_warning():
+    lines = [("Torque wrench", "10", "45.50"), ("Express delivery", "1", "25.00")]
+    assert _found(_invoice(lines=lines)) == [("line_items.1", "warning")]
+
+
+def test_credit_note_is_only_matched_on_po_supplier_and_currency():
+    credit = _invoice(
+        document_type="credit_note",
+        lines=[("Torque wrench", "50", "-45.50")],
+    )
+    assert po_issues(credit, REG) == []

@@ -26,9 +26,16 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .suppliers import normalise_vat_id
+from .validation import Issue
 
+if TYPE_CHECKING:
+    from .schema import Invoice
+
+PRICE_TOLERANCE = Decimal("0.005")
+"""A unit price may be up to 0.5 % above the order (rounding in the supplier's system)."""
 REQUIRED_COLUMNS = ("po_number", "supplier_vat_id", "description", "quantity", "unit_price")
 COLUMNS = ("po_number", "supplier_vat_id", "currency", "description", "quantity", "unit_price")
 
@@ -146,3 +153,79 @@ class PurchaseOrderRegister:
                     ]
                 )
         return buf.getvalue()
+
+
+def po_issues(
+    invoice: Invoice,
+    register: PurchaseOrderRegister,
+    price_tolerance: Decimal = PRICE_TOLERANCE,
+) -> list[Issue]:
+    """Two-way match of the invoice against its purchase order.
+
+    - no PO number on the invoice, or one that is not in the register: warning
+      (a misread number, or an order placed outside the purchasing system)
+    - the PO belongs to another supplier, or is in another currency: **error**
+    - a unit price above the agreed price (beyond ``price_tolerance``): **error**
+    - more units billed than ordered, summed over the invoice's lines: **error**
+    - a line that is not on the order: warning
+
+    A price *below* the order is fine. Credit notes are only matched on PO,
+    supplier and currency. Units billed on earlier invoices against the same
+    order are not tracked yet, so a second invoice for the full quantity passes.
+    Like the supplier checks these are not sent back to Claude.
+    """
+    if not invoice.po_number:
+        return [Issue("po_number", "no purchase order number on the invoice", "warning")]
+    order = register.get(invoice.po_number)
+    if order is None:
+        return [Issue("po_number", f"purchase order {invoice.po_number} is not open", "warning")]
+    issues: list[Issue] = []
+    vat = normalise_vat_id(invoice.supplier.vat_id)
+    if order.supplier_vat_id and vat and vat != order.supplier_vat_id:
+        issues.append(
+            Issue(
+                "po_number",
+                f"purchase order {order.po_number} was placed with {order.supplier_vat_id}, "
+                f"not {vat}",
+            )
+        )
+    if invoice.currency != order.currency:
+        issues.append(
+            Issue(
+                "currency",
+                f"purchase order {order.po_number} is in {order.currency}, "
+                f"the invoice in {invoice.currency}",
+            )
+        )
+    if invoice.document_type == "credit_note":
+        return issues
+    billed: dict[str, Decimal] = {}
+    for i, line in enumerate(invoice.line_items):
+        ordered = order.line_for(line.description)
+        if ordered is None:
+            issues.append(
+                Issue(
+                    f"line_items.{i}",
+                    f"{line.description!r} is not on purchase order {order.po_number}",
+                    "warning",
+                )
+            )
+            continue
+        limit = ordered.unit_price * (1 + price_tolerance)
+        if line.unit_price > limit:
+            issues.append(
+                Issue(
+                    f"line_items.{i}.unit_price",
+                    f"unit price {line.unit_price} is above the ordered {ordered.unit_price}",
+                )
+            )
+        key = normalise_description(ordered.description)
+        billed[key] = billed.get(key, Decimal(0)) + line.quantity
+        if billed[key] > ordered.quantity:
+            issues.append(
+                Issue(
+                    f"line_items.{i}.quantity",
+                    f"{billed[key]} x {ordered.description!r} billed, {ordered.quantity} ordered",
+                )
+            )
+    return issues
