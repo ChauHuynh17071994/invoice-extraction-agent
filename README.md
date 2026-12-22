@@ -8,7 +8,7 @@ Accounts-payable teams still key supplier invoices into the ERP by hand. Every s
 
 ## Status
 
-v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) and v0.4 (safe unattended runs: credit notes, duplicate detection, review workflow) and v0.5 (supplier register) are complete. v0.2 (evaluation) is done except the measured Claude run, which needs an `ANTHROPIC_API_KEY` that CI does not have. See [ROADMAP.md](ROADMAP.md).
+v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) and v0.4 (safe unattended runs: credit notes, duplicate detection, review workflow) v0.5 (supplier register) and v0.6 (purchase order matching) are complete. v0.2 (evaluation) is done except the measured Claude run, which needs an `ANTHROPIC_API_KEY` that CI does not have. See [ROADMAP.md](ROADMAP.md).
 
 ## Features
 
@@ -20,6 +20,7 @@ v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) a
 - **Self-correction**: schema or validation errors go back to Claude as an `is_error` tool result in the same conversation; at most 2 retries, then the best attempt is returned with its remaining issues.
 - **Confidence and review queue**: each field scores 1.0 when its value is found in the PDF text and passes the checks, 0.5 when it cannot be found (possible hallucination) or is missing although the page suggests it is there, 0.2 when a check fails on it. Invoices with any field below 0.7 are appended to a JSONL review queue.
 - **Supplier register**: with `--suppliers suppliers.csv` an invoice from an unknown supplier, a renamed supplier, or one asking to be paid to a bank account that is not on file goes to review, and the ERP export uses the supplier's ERP id.
+- **Purchase order match**: with `--purchase-orders orders.csv` an invoice is matched against its order (two-way match): a price above the agreed one, more units than ordered, a line nobody ordered, another supplier's or an unknown order goes to review. Measured end to end from PDF: 176 of 176 seeded deviations flagged, no false alarms.
 - **Review workflow**: `invoice-agent review` lists the queue, approves an invoice (with corrections, re-checked before it is accepted) or rejects it, and logs every changed field.
 - **Credit notes**: recognised in English, Finnish and Swedish wording, stored and exported with negative amounts; a document type that disagrees with the wording goes to review.
 - **Untrusted input**: invoice text is passed to Claude as delimited data, CSV cells cannot start a spreadsheet formula, and an unreadable PDF fails alone instead of stopping the folder.
@@ -61,7 +62,8 @@ flowchart LR
     C --> V
     V -->|errors, retries left| C
     V --> M[supplier register<br/>optional]
-    M --> S[confidence per field]
+    M --> P[purchase order match<br/>optional]
+    P --> S[confidence per field]
     S -->|all fields >= 0.7| OUT[JSON record]
     S -->|any field < 0.7| Q[(review queue JSONL)]
     Q -->|review approve, checks re-run| OUT
@@ -132,6 +134,31 @@ invoice-agent export-csv out/ --csv-out erp/ --suppliers suppliers.csv
 | supplier on file without any bank account | warning | review queue |
 
 Approving a bank-account finding in `invoice-agent review` means someone confirmed the account with the supplier through a known contact, not by replying to the email the invoice came in. Register findings are not sent back to Claude in the self-correction loop: re-reading the PDF cannot fix them. The API reads the register from `INVOICE_AGENT_SUPPLIERS` at start-up.
+
+## Purchase order matching
+
+Accounts payable pays an invoice when it matches what was ordered. The usual supplier mistakes pass every arithmetic check: the agreed price was 45.50 and the invoice says 47.00, ten were ordered and twelve are billed, a delivery fee appears that nobody agreed to. The sums on such an invoice are correct; only the order shows the difference.
+
+```bash
+# po_number;supplier_vat_id;currency;description;quantity;unit_price   (one row per order line)
+invoice-agent generate samples/ --count 20 --purchase-orders orders.csv   # fictional example
+invoice-agent extract samples/ --out out/ --review-queue review.jsonl --purchase-orders orders.csv
+```
+
+The PO number is read from the invoice (`PO number`, `Purchase order`, `Your order no`, `Tilausnumero`; Claude reads it as `po_number`) and exported as the last column of the ERP header file.
+
+| finding | severity | effect |
+|---|---|---|
+| unit price more than 0.5 % above the ordered price | error | line confidence 0.2, review, not exported until approved |
+| more units billed than ordered (summed over the invoice's lines) | error | same |
+| order placed with another supplier (VAT id) | error | same |
+| invoice in another currency than the order | error | same |
+| no PO number on the invoice, or one that is not in the file | warning | review |
+| line that is not on the order | warning | review |
+
+A lower price and a partial delivery are fine, and the 0.5 % tolerance absorbs rounding in the supplier's system. Credit notes are matched on order, supplier and currency only. The API reads the file from `INVOICE_AGENT_PURCHASE_ORDERS` at start-up.
+
+**Not covered yet:** units already billed on earlier invoices. A second invoice for the full quantity of the same order passes the match; the duplicate check only catches it when the invoice number is repeated as well. There is no goods receipt either, so this is a two-way match, not a three-way one.
 
 `extract --out` also writes `_summary.json`: files ok, needing review and failed, and the fields that most often sent invoices to review.
 
@@ -238,7 +265,28 @@ A nineteenth fault, **IBAN replaced by another valid account**, models invoice r
 
 The register in this measurement knows every supplier and account, so it shows what the checks can catch, not how often a real register is incomplete. A real one will raise warnings for new suppliers and new accounts that are legitimate; those are the cases a person should look at anyway.
 
-CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 70% (just under the measured baseline). It also fails if the review queue flags less than 83% of the injected errors without a supplier register (94% with one), or flags any correct invoice.
+#### Purchase order match
+
+`invoice-agent eval-po` gives each invoice a PO number and an order that matches it, applies one billing deviation at a time, renders the changed invoice as its own PDF and runs it through the offline pipeline (regex baseline, validation, PO match, confidence). Measured 2026-12-22:
+
+| deviation | expected | eval set (30) | held out (200) |
+|---|---|---|---|
+| unit price 5 % above the order | flag | 22 / 22 | 128 / 128 |
+| unit price 1 % above the order | flag | 22 / 22 | 128 / 128 |
+| more units than ordered | flag | 22 / 22 | 128 / 128 |
+| line not on the order | flag | 22 / 22 | 128 / 128 |
+| order of another supplier | flag | 22 / 22 | 128 / 128 |
+| no PO number | flag | 22 / 22 | 128 / 128 |
+| unknown PO number | flag | 22 / 22 | 128 / 128 |
+| other currency than the order | flag | 22 / 22 | 128 / 128 |
+| partial delivery (fewer units) | pass | 0 / 22 flagged | 0 / 123 flagged |
+| lower price than the order | pass | 0 / 22 flagged | 0 / 128 flagged |
+| price within the 0.5 % tolerance | pass | 0 / 21 flagged | 0 / 112 flagged |
+| matching invoice, unchanged | pass | 0 / 22 flagged | 0 / 128 flagged |
+
+The checks are deterministic, so 100 % here says the rules do what they claim on these deviations, not that every real mismatch is caught (see "not covered yet" above). 8 of the 30 eval invoices and 72 of the 200 held-out ones use label wording the regex baseline cannot read; they fail extraction and are left out of the rates.
+
+CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 70% (just under the measured baseline). It also fails if the review queue flags less than 83% of the injected errors without a supplier register (94% with one), or flags any correct invoice, and if the purchase order match misses a deviation or flags an acceptable invoice.
 
 ## License
 

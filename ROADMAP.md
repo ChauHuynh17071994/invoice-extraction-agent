@@ -94,5 +94,5 @@ Accounts payable pays an invoice only when it matches what was ordered (two-way 
 - [x] `invoice-agent eval-po`: end-to-end from PDF with seeded billing deviations (detection, false alarms, tolerance)
 - [x] ERP export: `po_number` column on the header row
 - [x] CI gate for `eval-po` and a Docker smoke test
-- [ ] README: purchase order section with measured numbers
+- [x] README: purchase order section with measured numbers
 - [ ] Release 0.5.0: version bump and changelog
