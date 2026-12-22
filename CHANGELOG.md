@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Purchase orders billed across invoices (roadmap v0.7).
+
+### Added
+- `BilledLedger`: a JSONL file of units billed per purchase order line; credit notes give units back.
+- `export-csv --po-ledger` records the exported invoices; `extract --po-ledger` and `INVOICE_AGENT_PO_LEDGER` (re-read per API request) count them in the quantity check, so the same order billed again under a new invoice number goes to review.
+- `eval-po` deviations "order billed again in full" (flag) and "rest of a partial delivery" (pass). Measured: 198 of 198 deviations flagged on the eval set (1152 of 1152 on 200 held-out invoices), 0 of 109 acceptable invoices flagged (0 of 614).
+
 ## 0.5.0 — 2026-12-22
 
 Purchase order matching (roadmap v0.6).

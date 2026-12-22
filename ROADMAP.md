@@ -102,4 +102,4 @@ v0.6 matches one invoice at a time, so a second invoice for the full quantity of
 - [x] Billed-quantity ledger: JSONL of units billed per order line; credit notes give units back
 - [x] `export-csv --po-ledger` records exported invoices; `extract --po-ledger` (and `INVOICE_AGENT_PO_LEDGER`) counts them in the quantity check
 - [x] `eval-po`: deviation "order billed again in full" against a ledger, measured and gated
-- [ ] README and changelog: close the "not covered yet" note with measured numbers
+- [x] README and changelog: close the "not covered yet" note with measured numbers
