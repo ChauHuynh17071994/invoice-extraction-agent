@@ -49,6 +49,9 @@ jobs:
         # 436 of 461 = 0.946 measured: the register also catches the redirected account and
         # the swapped supplier/buyer names; the swapped line descriptions stay a blind spot.
         run: invoice-agent eval-review --suppliers --out reports --min-detection 0.94 --max-false-alarms 0
+      - name: Purchase order match gate (end to end from PDF with billing deviations)
+        # 176 of 176 deviations flagged, 0 of 87 acceptable invoices flagged (measured 2026-12-22).
+        run: invoice-agent eval-po --out reports --min-detection 1.0 --max-false-alarms 0
       - name: Publish eval table
         if: always()
         run: cat reports/*.md >> "$GITHUB_STEP_SUMMARY"
@@ -84,6 +87,15 @@ jobs:
             grep -q "\"needs_review\": 0" /data/out/_summary.json &&
             sed -i "s/FI[0-9]\{16\}/FI3715903000000103/g" /data/suppliers.csv &&
             invoice-agent extract /data/in --out /data/out2 --suppliers /data/suppliers.csv &&
+            grep -q "\"needs_review\": 3" /data/out2/_summary.json'
+      - name: Purchase orders inside the image (matching invoices pass, unknown orders are held)
+        run: |
+          docker run --rm "$IMAGE" sh -c '
+            invoice-agent generate /data/in --count 3 --purchase-orders /data/po.csv &&
+            invoice-agent extract /data/in --out /data/out --purchase-orders /data/po.csv &&
+            grep -q "\"needs_review\": 0" /data/out/_summary.json &&
+            sed -i "2,\$d" /data/po.csv &&
+            invoice-agent extract /data/in --out /data/out2 --purchase-orders /data/po.csv &&
             grep -q "\"needs_review\": 3" /data/out2/_summary.json'
       - name: API answers /health and POST /extract
         run: |
