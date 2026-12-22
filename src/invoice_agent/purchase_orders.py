@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -155,10 +156,64 @@ class PurchaseOrderRegister:
         return buf.getvalue()
 
 
+class BilledLedger:
+    """Units already billed per order line, kept in a JSONL file between runs.
+
+    One row per exported invoice line that cites an order::
+
+        {"po_number": "PO4500012", "description": "torque wrench", "quantity": "10",
+         "source": "inv-001.pdf"}
+
+    A credit note is recorded with a negative quantity, so credited units can be
+    billed again. Like the duplicate ledger, rows are only appended by ``save``,
+    after the export is written.
+    """
+
+    def __init__(self, path: str | Path | None = None) -> None:
+        self._path = Path(path) if path else None
+        self._billed: dict[tuple[str, str], Decimal] = {}
+        self._new: list[dict[str, str]] = []
+        if self._path and self._path.exists():
+            for line in self._path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    row = json.loads(line)
+                    self._add(row["po_number"], row["description"], Decimal(row["quantity"]))
+
+    def _add(self, po_key: str, description_key: str, quantity: Decimal) -> None:
+        key = (po_key, description_key)
+        self._billed[key] = self._billed.get(key, Decimal(0)) + quantity
+
+    def billed(self, po_number: str | None, description: str) -> Decimal:
+        key = (normalise_po(po_number), normalise_description(description))
+        return self._billed.get(key, Decimal(0))
+
+    def record(self, invoice: Invoice, source: str) -> None:
+        """Count the invoice's lines against its order (nothing when it cites none)."""
+        po_key = normalise_po(invoice.po_number)
+        if not po_key:
+            return
+        sign = -1 if invoice.document_type == "credit_note" else 1
+        for line in invoice.line_items:
+            key = normalise_description(line.description)
+            self._add(po_key, key, sign * line.quantity)
+            row = {"po_number": po_key, "description": key, "quantity": str(sign * line.quantity)}
+            self._new.append(row | {"source": source})
+
+    def save(self) -> None:
+        if self._path is None or not self._new:
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with self._path.open("a", encoding="utf-8") as fh:
+            for row in self._new:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        self._new.clear()
+
+
 def po_issues(
     invoice: Invoice,
     register: PurchaseOrderRegister,
     price_tolerance: Decimal = PRICE_TOLERANCE,
+    ledger: BilledLedger | None = None,
 ) -> list[Issue]:
     """Two-way match of the invoice against its purchase order.
 
@@ -170,9 +225,10 @@ def po_issues(
     - a line that is not on the order: warning
 
     A price *below* the order is fine. Credit notes are only matched on PO,
-    supplier and currency. Units billed on earlier invoices against the same
-    order are not tracked yet, so a second invoice for the full quantity passes.
-    Like the supplier checks these are not sent back to Claude.
+    supplier and currency.
+    With a ``ledger`` the units billed on earlier (exported) invoices count
+    towards the ordered quantity. Like the supplier checks these are not sent
+    back to Claude.
     """
     if not invoice.po_number:
         return [Issue("po_number", "no purchase order number on the invoice", "warning")]
@@ -220,12 +276,15 @@ def po_issues(
                 )
             )
         key = normalise_description(ordered.description)
-        billed[key] = billed.get(key, Decimal(0)) + line.quantity
+        earlier = ledger.billed(order.po_number, ordered.description) if ledger else Decimal(0)
+        billed[key] = billed.get(key, earlier) + line.quantity
         if billed[key] > ordered.quantity:
+            before = f", {earlier} of them on earlier invoices" if earlier else ""
             issues.append(
                 Issue(
                     f"line_items.{i}.quantity",
-                    f"{billed[key]} x {ordered.description!r} billed, {ordered.quantity} ordered",
+                    f"{billed[key]} x {ordered.description!r} billed{before}, "
+                    f"{ordered.quantity} ordered",
                 )
             )
     return issues

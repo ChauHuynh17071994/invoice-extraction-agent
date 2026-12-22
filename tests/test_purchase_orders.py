@@ -3,6 +3,7 @@ from decimal import Decimal
 import pytest
 
 from invoice_agent.purchase_orders import (
+    BilledLedger,
     PurchaseOrderError,
     PurchaseOrderRegister,
     normalise_po,
@@ -151,3 +152,48 @@ def test_credit_note_is_only_matched_on_po_supplier_and_currency():
         lines=[("Torque wrench", "50", "-45.50")],
     )
     assert po_issues(credit, REG) == []
+
+
+# --- billed across invoices -------------------------------------------------
+
+
+def test_second_invoice_for_the_full_quantity_is_caught_with_a_ledger(tmp_path):
+    path = tmp_path / "billed.jsonl"
+    first = BilledLedger(path)
+    first.record(_invoice(), "inv-1.pdf")
+    first.save()
+
+    ledger = BilledLedger(path)  # next run
+    assert ledger.billed("po 4500012", "TORQUE WRENCH") == 10
+    again = po_issues(_invoice(invoice_number="INV-2"), REG, ledger=ledger)
+    assert [(i.field, i.severity) for i in again] == [
+        ("line_items.0.quantity", "error"),
+        ("line_items.1.quantity", "error"),
+    ]
+    assert "10 of them on earlier invoices" in again[0].message
+    assert po_issues(_invoice(invoice_number="INV-2"), REG) == []  # without a ledger it passes
+
+
+def test_rest_of_a_partial_delivery_passes():
+    ledger = BilledLedger()
+    ledger.record(_invoice(lines=[("Torque wrench", "4", "45.50")]), "inv-1.pdf")
+    rest = _invoice(lines=[("Torque wrench", "6", "45.50")])
+    assert po_issues(rest, REG, ledger=ledger) == []
+    one_more = _invoice(lines=[("Torque wrench", "7", "45.50")])
+    assert [i.field for i in po_issues(one_more, REG, ledger=ledger)] == ["line_items.0.quantity"]
+
+
+def test_credit_note_gives_units_back(tmp_path):
+    ledger = BilledLedger(tmp_path / "billed.jsonl")
+    ledger.record(_invoice(lines=[("Torque wrench", "10", "45.50")]), "inv-1.pdf")
+    credit = _invoice(document_type="credit_note", lines=[("Torque wrench", "3", "-45.50")])
+    ledger.record(credit, "cn-1.pdf")
+    ledger.save()
+    assert BilledLedger(tmp_path / "billed.jsonl").billed("PO-4500012", "torque wrench") == 7
+
+
+def test_ledger_ignores_invoices_without_po_and_save_without_path_is_a_no_op(tmp_path):
+    ledger = BilledLedger()
+    ledger.record(_invoice(po_number=None), "x.pdf")
+    ledger.save()
+    assert ledger.billed(None, "Torque wrench") == 0
