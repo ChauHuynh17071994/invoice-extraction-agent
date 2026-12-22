@@ -85,7 +85,7 @@ Checks that need what the accounts-payable team already knows about its supplier
 
 ## v0.6 — purchase order matching
 Accounts payable pays an invoice only when it matches what was ordered (two-way match). The common supplier mistakes are invisible to the arithmetic checks: a price above the agreed one, more units billed than ordered, a line nobody ordered, an invoice against someone else's order.
-- [ ] Schema: optional `po_number`; the Claude prompt reads it
+- [x] Schema: optional `po_number`; the Claude prompt reads it
 - [ ] Regex baseline reads PO labels (PO number, Order no, Tilausnumero)
 - [ ] Purchase order register: load a CSV of order lines (po_number, supplier VAT id, currency, description, quantity, unit price)
 - [ ] Match checks: unknown PO, PO of another supplier, other currency, price above the order, quantity above the order, line not on the order

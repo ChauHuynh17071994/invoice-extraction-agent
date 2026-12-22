@@ -64,3 +64,10 @@ def test_line_item_needs_positive_quantity():
     line = {**VALID["line_items"][0], "quantity": "0"}
     with pytest.raises(ValidationError):
         Invoice.model_validate({**VALID, "line_items": [line]})
+
+
+def test_po_number_is_optional_and_whitespace_is_collapsed():
+    assert Invoice.model_validate(VALID).po_number is None
+    inv = Invoice.model_validate({**VALID, "po_number": "  PO  4500012345 "})
+    assert inv.po_number == "PO 4500012345"
+    assert Invoice.model_validate({**VALID, "po_number": "   "}).po_number is None

@@ -63,3 +63,10 @@ def test_truncated_answer_is_an_error_not_a_short_invoice(fake_client):
     with pytest.raises(ExtractionError, match="cut off at 500 output tokens"):
         ClaudeExtractor(client=client, max_tokens=500).extract("Invoice ...")
     assert len(client.messages.calls) == 1
+
+
+def test_tool_schema_and_prompt_cover_the_po_number():
+    from invoice_agent.claude_extractor import SYSTEM_PROMPT
+
+    assert "po_number" in tool_definition()["input_schema"]["properties"]
+    assert "po_number" in SYSTEM_PROMPT

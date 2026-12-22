@@ -71,6 +71,8 @@ class Invoice(_Model):
     """Amount payable including VAT."""
     payment_reference: str | None = None
     iban: str | None = None
+    po_number: str | None = None
+    """The buyer's purchase order number as printed (PO, tilausnumero), for matching."""
 
     @field_validator("currency")
     @classmethod
@@ -79,6 +81,11 @@ class Invoice(_Model):
         if not _CURRENCY.match(code):
             raise ValueError(f"currency must be an ISO 4217 code like EUR, got {value!r}")
         return code
+
+    @field_validator("po_number")
+    @classmethod
+    def _strip_po_number(cls, value: str | None) -> str | None:
+        return None if value is None else " ".join(value.split()) or None
 
     @field_validator("iban")
     @classmethod
