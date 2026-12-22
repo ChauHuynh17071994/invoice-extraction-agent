@@ -7,13 +7,14 @@
 Every invoice gets a PO number and an open order that matches it exactly. Then
 known *billing deviations* are applied to the invoice (not to the order): a
 price above the agreed one, more units than ordered, a line nobody ordered, the
-order of another supplier... The deviating invoice is rendered as its own PDF,
-so the page and the sums agree with each other, read back with the offline regex
-baseline and matched against the orders, exactly as ``extract
---purchase-orders`` does.
+order of another supplier, the whole order billed a second time... The deviating
+invoice is rendered as its own PDF, so the page and the sums agree with each
+other, read back with the offline regex baseline and matched against the orders,
+exactly as ``extract --purchase-orders --po-ledger`` does. Deviations that need
+history put the earlier invoices into a fresh billed-quantity ledger.
 
-Some deviations must *not* be flagged: a partial delivery, a lower price, a
-price within the rounding tolerance. Flagging those is a false alarm that makes
+Some deviations must *not* be flagged: a partial delivery, the rest of one, a
+lower price, a price within the rounding tolerance. Flagging those is a false alarm that makes
 people stop trusting the queue.
 
 Invoices the baseline cannot read at all (alternative English labels, see the
@@ -36,7 +37,7 @@ from .evaluate import EVAL_TODAY
 from .extractors import ExtractionError, RegexExtractor
 from .pdf_text import pdf_to_text
 from .pipeline import run_extraction
-from .purchase_orders import PRICE_TOLERANCE, PurchaseOrderRegister, po_issues
+from .purchase_orders import PRICE_TOLERANCE, BilledLedger, PurchaseOrderRegister, po_issues
 from .review import low_confidence, triage
 from .schema import Invoice, LineItem
 from .synth import (
@@ -49,7 +50,9 @@ from .synth import (
     with_purchase_orders,
 )
 
-Deviation = Callable[[Invoice, list[Invoice], random.Random], Invoice | None]
+Billed = tuple[Invoice, list[Invoice]]
+"""An invoice and the invoices exported before it against the same order."""
+Deviation = Callable[[Invoice, list[Invoice], random.Random], Invoice | Billed | None]
 
 
 def rebill(invoice: Invoice, lines: list[LineItem], **update: Any) -> Invoice:
@@ -151,6 +154,26 @@ def _other_currency(inv: Invoice, others: list[Invoice], rng: random.Random) -> 
     return inv.model_copy(update={"currency": "SEK" if inv.currency != "SEK" else "NOK"})
 
 
+def _billed_again(inv: Invoice, others: list[Invoice], rng: random.Random) -> Billed:
+    """The whole order was invoiced and exported already; now it is billed again under a
+    new invoice number, so the duplicate check does not see it."""
+    return inv.model_copy(update={"invoice_number": f"{inv.invoice_number}-2"}), [inv]
+
+
+def _rest_of_delivery(inv: Invoice, others: list[Invoice], rng: random.Random) -> Billed | None:
+    """One unit of a line was delivered and billed first; this invoice bills the rest."""
+    split = [n for n, ln in enumerate(inv.line_items) if ln.quantity > 1]
+    if not split:
+        return None
+    i = rng.choice(split)
+    line = inv.line_items[i]
+    first = rebill(inv, [line.model_copy(update={"quantity": Decimal(1)})])
+    first = first.model_copy(update={"invoice_number": f"{inv.invoice_number}-1"})
+    lines = list(inv.line_items)
+    lines[i] = line.model_copy(update={"quantity": line.quantity - 1})
+    return rebill(inv, lines), [first]
+
+
 SHOULD_FLAG: dict[str, Deviation] = {
     "unit price 5% above the order": _price_up(Decimal("1.05")),
     "unit price 1% above the order": _price_up(Decimal("1.01")),
@@ -160,22 +183,29 @@ SHOULD_FLAG: dict[str, Deviation] = {
     "no PO number": _po_missing,
     "unknown PO number": _po_unknown,
     "other currency than the order": _other_currency,
+    "order billed again in full": _billed_again,
 }
 SHOULD_PASS: dict[str, Deviation] = {
     "partial delivery (fewer units)": _fewer_units,
     "lower price than the order": _cheaper,
     "price within the 0.5% tolerance": _within_tolerance,
+    "rest of a partial delivery": _rest_of_delivery,
 }
 
 
-def _review(item: SyntheticInvoice, orders: PurchaseOrderRegister, folder: Path) -> bool | None:
+def _review(
+    item: SyntheticInvoice,
+    orders: PurchaseOrderRegister,
+    folder: Path,
+    billed: BilledLedger | None = None,
+) -> bool | None:
     """True when the invoice reaches the review queue; None when it cannot be extracted."""
     text = pdf_to_text(render_pdf(item, folder / f"{item.id}.pdf")).text
     try:
         result = run_extraction(RegexExtractor(), text, today=EVAL_TODAY)
     except ExtractionError:
         return None
-    result.issues = [*result.issues, *po_issues(result.invoice, orders)]
+    result.issues = [*result.issues, *po_issues(result.invoice, orders, ledger=billed)]
     scores, _ = triage(item.id, result, text)
     return bool(low_confidence(scores))
 
@@ -200,7 +230,14 @@ def run_po_eval(items: list[SyntheticInvoice] | None = None) -> dict[str, Any]:
                 changed = deviation(item.invoice, invoices, random.Random(f"{name}:{seed}"))
                 if changed is None:
                     continue
-                outcome = _review(dataclasses.replace(item, invoice=changed), orders, folder)
+                billed = None
+                if isinstance(changed, tuple):  # earlier invoices go into the ledger
+                    changed, earlier = changed
+                    billed = BilledLedger()
+                    for invoice in earlier:
+                        billed.record(invoice, "earlier")
+                variant = dataclasses.replace(item, invoice=changed)
+                outcome = _review(variant, orders, folder, billed)
                 if outcome is None:
                     continue  # the deviation made the page unreadable for the baseline
                 rows[name]["applied"] += 1
