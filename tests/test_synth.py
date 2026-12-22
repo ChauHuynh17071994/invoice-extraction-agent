@@ -141,3 +141,36 @@ def test_generate_writes_a_supplier_register(tmp_path, capsys):
     register = SupplierRegister.load(path)
     assert 1 <= len(register) <= 3
     assert "register of" in capsys.readouterr().err
+
+
+def test_purchase_orders_match_the_invoices_that_cite_them(tmp_path):
+    from invoice_agent.extractors import RegexExtractor
+    from invoice_agent.pdf_text import pdf_to_text
+    from invoice_agent.purchase_orders import PurchaseOrderRegister, po_issues
+    from invoice_agent.synth import (
+        make_hard_invoice,
+        purchase_orders,
+        render_pdf,
+        with_purchase_orders,
+    )
+
+    # seed 17 has Finnish labels (Tilausnumero), which the baseline reads
+    items = with_purchase_orders([make_invoice(1), make_invoice(4), make_hard_invoice(17)])
+    assert [it.invoice.po_number for it in items] == ["PO-4500001", "PO-4500002", "PO-4500003"]
+    orders = PurchaseOrderRegister.from_csv(purchase_orders(items).to_csv())
+    assert len(orders) == 3
+    for item in items:
+        text = pdf_to_text(render_pdf(item, tmp_path / f"{item.id}.pdf")).text
+        extracted = RegexExtractor().extract(text)
+        assert extracted.po_number == item.invoice.po_number
+        assert po_issues(extracted, orders) == []
+
+
+def test_invoices_without_po_print_no_po_line(tmp_path):
+    from invoice_agent.pdf_text import pdf_to_text
+    from invoice_agent.synth import purchase_orders, render_pdf
+
+    item = make_invoice(2)
+    text = pdf_to_text(render_pdf(item, tmp_path / "a.pdf")).text
+    assert "PO number" not in text
+    assert len(purchase_orders([item])) == 0

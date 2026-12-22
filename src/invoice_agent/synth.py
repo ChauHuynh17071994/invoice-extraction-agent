@@ -10,6 +10,7 @@ ground-truth side has no extra dependencies.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import random
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from .finnish import make_iban, make_reference, y_tunnus_check_digit
+from .purchase_orders import OrderLine, PurchaseOrder, PurchaseOrderRegister, normalise_po
 from .schema import Invoice, LineItem, Party
 from .suppliers import Supplier, SupplierRegister, normalise_iban
 
@@ -299,6 +301,9 @@ def render_pdf(item: SyntheticInvoice, path: str | Path) -> Path:
         (labels["due"], fmt_date(inv.due_date) if inv.due_date else "-"),
         (labels["ref"], inv.payment_reference or "-"),
     ]
+    if inv.po_number:  # only printed when set, so the eval set PDFs stay as they were
+        finnish = labels["number"].startswith("Laskun")
+        meta.append((labels.get("po", "Tilausnumero" if finnish else "PO number"), inv.po_number))
     for label, value in meta:
         if item.variant != "clean" and value == "-":
             continue  # only clean invoices print "-" for a missing field
@@ -413,3 +418,37 @@ def supplier_register(items: list[SyntheticInvoice]) -> SupplierRegister:
             for n, (key, (name, ib)) in enumerate(rows.items())
         ]
     )
+
+
+PO_START = 4500001
+
+
+def with_purchase_order(item: SyntheticInvoice, po_number: str) -> SyntheticInvoice:
+    """The same invoice, now citing the buyer's purchase order (printed and in the truth)."""
+    invoice = item.invoice.model_copy(update={"po_number": po_number})
+    return dataclasses.replace(item, invoice=invoice)
+
+
+def with_purchase_orders(items: list[SyntheticInvoice]) -> list[SyntheticInvoice]:
+    """Number the orders ``PO-4500001``, ``PO-4500002``, ... in order."""
+    return [with_purchase_order(it, f"PO-{PO_START + n}") for n, it in enumerate(items)]
+
+
+def purchase_orders(items: list[SyntheticInvoice]) -> PurchaseOrderRegister:
+    """The open orders behind ``items``: exactly what each invoice bills, at its prices.
+
+    Like ``supplier_register`` this is the "all is well" case; matching ``items``
+    against it raises no issue. Items without a PO number are left out.
+    """
+    orders: dict[str, PurchaseOrder] = {}
+    for item in items:
+        inv = item.invoice
+        if not inv.po_number:
+            continue
+        lines = [
+            OrderLine(line.description, line.quantity, abs(line.unit_price))
+            for line in inv.line_items
+        ]
+        order = PurchaseOrder(inv.po_number, inv.supplier.vat_id or "", inv.currency, lines)
+        orders[normalise_po(inv.po_number)] = order
+    return PurchaseOrderRegister(orders)

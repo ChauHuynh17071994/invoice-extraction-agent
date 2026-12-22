@@ -114,13 +114,23 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 
 
 def _cmd_generate(args: argparse.Namespace) -> int:
-    from .synth import eval_set, make_credit_note, make_invoice, supplier_register, write_items
+    from .synth import (
+        eval_set,
+        make_credit_note,
+        make_invoice,
+        purchase_orders,
+        supplier_register,
+        with_purchase_orders,
+        write_items,
+    )
 
     if args.eval_set:
         items = eval_set()
     else:
         make = make_credit_note if args.credit_notes else make_invoice
         items = [make(s) for s in range(args.start_seed, args.start_seed + args.count)]
+    if args.purchase_orders:
+        items = with_purchase_orders(items)
     out = write_items(args.out, items)
     print(f"wrote {len(items)} invoices (PDF + ground-truth JSON) to {out}", file=sys.stderr)
     if args.supplier_register:
@@ -129,6 +139,12 @@ def _cmd_generate(args: argparse.Namespace) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(register.to_csv(), encoding="utf-8")
         print(f"wrote a register of {len(register)} suppliers to {path}", file=sys.stderr)
+    if args.purchase_orders:
+        orders = purchase_orders(items)
+        path = Path(args.purchase_orders)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(orders.to_csv(), encoding="utf-8")
+        print(f"wrote {len(orders)} matching purchase orders to {path}", file=sys.stderr)
     return 0
 
 
@@ -381,6 +397,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--supplier-register",
         metavar="CSV",
         help="also write a supplier register that knows these suppliers and bank accounts",
+    )
+    gen.add_argument(
+        "--purchase-orders",
+        metavar="CSV",
+        help="print a PO number on each invoice and write the matching open order lines",
     )
     gen.set_defaults(func=_cmd_generate)
     return parser
