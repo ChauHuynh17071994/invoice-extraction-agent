@@ -112,3 +112,16 @@ def test_register_supplier_id_replaces_the_vat_id_in_both_files():
     other = make_invoice(4).invoice
     if other.supplier.vat_id != inv.supplier.vat_id:
         assert header_row(other, options)["supplier_id"] == other.supplier.vat_id
+
+
+def test_po_number_is_the_last_header_column():
+    inv = make_invoice(3).invoice
+    assert HEADER_COLUMNS[-1] == "po_number"
+    assert header_row(inv)["po_number"] == ""
+    assert header_row(inv.model_copy(update={"po_number": "PO-4500001"}))["po_number"] == (
+        "PO-4500001"
+    )
+    # supplier-controlled text, so it cannot start a formula either
+    assert header_row(inv.model_copy(update={"po_number": "=HYPERLINK(1)"}))["po_number"] == (
+        "'=HYPERLINK(1)"
+    )

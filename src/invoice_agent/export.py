@@ -18,6 +18,8 @@ Conventions chosen for a clean import:
 - credit notes are ``document_type`` CREDIT with negative amounts, so the file
   sums to the net amount owed
 - VAT rates map to tax codes through ``tax_codes`` (falls back to the rate)
+- ``po_number`` is the last header column (empty without a PO), so templates that
+  map the earlier columns by position keep working
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ HEADER_COLUMNS = (
     "payment_reference",
     "iban",
     "line_count",
+    "po_number",
 )
 ITEM_COLUMNS = (
     "company",
@@ -121,6 +124,7 @@ def header_row(invoice: Invoice, options: ExportOptions | None = None) -> dict[s
         "payment_reference": _text(invoice.payment_reference),
         "iban": _text(invoice.iban),
         "line_count": str(len(invoice.line_items)),
+        "po_number": _text(invoice.po_number),
     }
 
 
