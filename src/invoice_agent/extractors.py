@@ -75,6 +75,19 @@ CREDIT_NOTE = re.compile(
 """Wording that marks a document as a credit note (English, Finnish, Swedish)."""
 
 
+PO_LABELS = (
+    r"PO number",
+    r"PO no\.?",
+    r"Purchase order(?: no\.?| number)?",
+    r"Your order(?: no\.?| number)?",
+    r"Order (?:no\.?|number)",
+    r"Tilausnumero",
+    r"Tilausnro",
+    r"Ostotilaus",
+)
+"""Labels for the buyer's purchase order number (English and Finnish)."""
+
+
 class RegexExtractor:
     """Rule-based baseline for invoices whose text came from layout-mode extraction."""
 
@@ -120,6 +133,9 @@ class RegexExtractor:
         ref = _field(text, "Reference", "Viitenumero", "Viite")
         if ref and ref != "-":
             data["payment_reference"] = ref.replace(" ", "")
+        po = _field(text, *PO_LABELS)
+        if po and po != "-":
+            data["po_number"] = po
         iban = _field(text, "IBAN")
         if iban:
             data["iban"] = iban

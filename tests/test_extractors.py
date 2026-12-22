@@ -145,3 +145,24 @@ def test_baseline_recovers_every_finnish_labelled_hard_invoice(tmp_path):
     for item in finnish:
         text = pdf_to_text(render_pdf(item, tmp_path / f"{item.id}.pdf")).text
         assert score_invoice(item.id, RegexExtractor().extract(text), item.invoice).exact, item.id
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "PO number: PO-4500012",
+        "PO no.: PO-4500012",
+        "Purchase order: PO-4500012",
+        "Your order no: PO-4500012",
+        "Tilausnumero: PO-4500012",
+    ],
+)
+def test_baseline_reads_the_po_number(line):
+    text = FINNISH_TEXT.replace("Viitenumero: 1234 5612", f"Viitenumero: 1234 5612\n{line}")
+    assert RegexExtractor().extract(text).po_number == "PO-4500012"
+
+
+def test_baseline_has_no_po_number_when_none_is_printed():
+    assert RegexExtractor().extract(FINNISH_TEXT).po_number is None
+    text = FINNISH_TEXT.replace("Viitenumero: 1234 5612", "Viitenumero: 1234 5612\nPO number: -")
+    assert RegexExtractor().extract(text).po_number is None
