@@ -91,7 +91,7 @@ Accounts payable pays an invoice only when it matches what was ordered (two-way 
 - [x] Match checks: unknown PO, PO of another supplier, other currency, price above the order, quantity above the order, line not on the order
 - [x] `extract --purchase-orders` / `INVOICE_AGENT_PURCHASE_ORDERS`: PO issues route to review
 - [x] Synthetic invoices with a PO number and `generate --purchase-orders` writing the matching orders
-- [ ] `invoice-agent eval-po`: end-to-end from PDF with seeded billing deviations (detection, false alarms, tolerance)
+- [x] `invoice-agent eval-po`: end-to-end from PDF with seeded billing deviations (detection, false alarms, tolerance)
 - [ ] ERP export: `po_number` column on the header row
 - [ ] CI gate for `eval-po` and a Docker smoke test
 - [ ] README: purchase order section with measured numbers

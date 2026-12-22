@@ -4,6 +4,7 @@
     invoice-agent extract invoices/ --out out/            # one JSON per PDF
     invoice-agent extract invoices/ --extractor claude    # needs ANTHROPIC_API_KEY
     invoice-agent export-csv out/ --csv-out erp/          # IFS-style header + item CSV
+    invoice-agent eval-po                                 # measure the purchase order match
 
 ``.txt`` files are accepted too (already-extracted invoice text).
 """
@@ -191,6 +192,26 @@ def _cmd_eval_review(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+def _cmd_eval_po(args: argparse.Namespace) -> int:
+    from .evaluate_po import run_po_eval, to_markdown, write_report
+    from .evaluate_review import held_out
+
+    report = run_po_eval(held_out(args.held_out) if args.held_out else None)
+    json_path, md_path = write_report(report, args.out)
+    print(to_markdown(report))
+    print(f"reports: {json_path}, {md_path}", file=sys.stderr)
+    failures = []
+    if args.min_detection is not None and report["detection_rate"] < args.min_detection:
+        failures.append(f"detection rate {report['detection_rate']:.3f} < {args.min_detection}")
+    if args.max_false_alarms is not None and report["false_alarm_rate"] > args.max_false_alarms:
+        failures.append(
+            f"false alarm rate {report['false_alarm_rate']:.3f} > {args.max_false_alarms}"
+        )
+    for failure in failures:
+        print(f"GATE FAILED: {failure}", file=sys.stderr)
+    return 1 if failures else 0
+
+
 def _cmd_review(args: argparse.Namespace) -> int:
     from .decisions import ReviewDesk, ReviewError
 
@@ -333,6 +354,19 @@ def build_parser() -> argparse.ArgumentParser:
     rev.add_argument("--min-detection", type=float, help="gate: share of errors flagged")
     rev.add_argument("--max-false-alarms", type=float, help="gate: share of good invoices flagged")
     rev.set_defaults(func=_cmd_eval_review)
+
+    po = sub.add_parser(
+        "eval-po", help="bill against purchase orders with known deviations, measure the match"
+    )
+    po.add_argument("--out", default="reports", help="folder for JSON + markdown reports")
+    po.add_argument(
+        "--held-out", type=int, metavar="N", help="use N invoices outside the eval set instead"
+    )
+    po.add_argument("--min-detection", type=float, help="gate: share of deviations flagged")
+    po.add_argument(
+        "--max-false-alarms", type=float, help="gate: share of acceptable invoices flagged"
+    )
+    po.set_defaults(func=_cmd_eval_po)
 
     desk = sub.add_parser("review", help="list, approve or reject invoices in the review queue")
     actions = desk.add_subparsers(dest="action", required=True)
