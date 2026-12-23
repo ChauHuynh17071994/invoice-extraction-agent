@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+Three-way match with goods receipts (roadmap v0.8).
+
+### Added
+- `invoice_agent.goods_receipts`: load received quantities from CSV (`po_number;description;quantity;received_on`, one row per delivery, returns as negative rows).
+- `extract --goods-receipts` and `INVOICE_AGENT_GOODS_RECEIPTS` (re-read per API request, checked at start-up): more units billed than received, counting earlier invoices in the billed-quantity ledger, is an error and routes the invoice to review.
+- Optional `goods_receipt` column (`yes` / `no`) in the purchase order file, so service lines are not held for a receipt.
+- `generate --goods-receipts`: receipts for everything the synthetic invoices bill.
+- `eval-po --goods-receipts` with receipt deviations (nothing received, one unit missing: flag; two deliveries, extra units sent back, partial delivery billed as received: pass). Measured: 242 of 242 deviations flagged on the eval set (1408 of 1408 on 200 held-out invoices), 0 of 175 acceptable invoices flagged (0 of 988); CI gate and a Docker smoke test.
+
+### Changed
+- The purchase order CSV written by `generate --purchase-orders` has a new last column, `goods_receipt`.
+
 ## 0.6.0 — 2026-12-23
 
 Purchase orders billed across invoices (roadmap v0.7).
