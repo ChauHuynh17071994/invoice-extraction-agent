@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 — 2026-12-23
 
 Purchase orders billed across invoices (roadmap v0.7).
 
@@ -25,7 +25,7 @@ Purchase order matching (roadmap v0.6).
 - `po_number` is scored for confidence like the other header fields.
 
 ### Known gaps
-- Units billed on earlier invoices against the same order are not tracked, so a second invoice for the full quantity passes the match.
+- Units billed on earlier invoices against the same order are not tracked, so a second invoice for the full quantity passes the match (fixed in 0.6.0).
 
 ## 0.4.0 — 2026-12-21
 
