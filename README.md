@@ -8,7 +8,7 @@ Accounts-payable teams still key supplier invoices into the ERP by hand. Every s
 
 ## Status
 
-v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) and v0.4 (safe unattended runs: credit notes, duplicate detection, review workflow) v0.5 (supplier register), v0.6 (purchase order matching) and v0.7 (orders billed across invoices) are complete. v0.2 (evaluation) is done except the measured Claude run, which needs an `ANTHROPIC_API_KEY` that CI does not have. See [ROADMAP.md](ROADMAP.md).
+v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) and v0.4 (safe unattended runs: credit notes, duplicate detection, review workflow) v0.5 (supplier register), v0.6 (purchase order matching), v0.7 (orders billed across invoices) and v0.8 (three-way match with goods receipts) are complete. v0.2 (evaluation) is done except the measured Claude run, which needs an `ANTHROPIC_API_KEY` that CI does not have. See [ROADMAP.md](ROADMAP.md).
 
 ## Features
 
@@ -20,7 +20,7 @@ v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) a
 - **Self-correction**: schema or validation errors go back to Claude as an `is_error` tool result in the same conversation; at most 2 retries, then the best attempt is returned with its remaining issues.
 - **Confidence and review queue**: each field scores 1.0 when its value is found in the PDF text and passes the checks, 0.5 when it cannot be found (possible hallucination) or is missing although the page suggests it is there, 0.2 when a check fails on it. Invoices with any field below 0.7 are appended to a JSONL review queue.
 - **Supplier register**: with `--suppliers suppliers.csv` an invoice from an unknown supplier, a renamed supplier, or one asking to be paid to a bank account that is not on file goes to review, and the ERP export uses the supplier's ERP id.
-- **Purchase order match**: with `--purchase-orders orders.csv` an invoice is matched against its order (two-way match): a price above the agreed one, more units than ordered, a line nobody ordered, another supplier's or an unknown order goes to review. With `--po-ledger` the units billed on exported invoices count too, so the same order billed twice is caught. Measured end to end from PDF: 198 of 198 seeded deviations flagged, no false alarms.
+- **Purchase order match**: with `--purchase-orders orders.csv` an invoice is matched against its order (two-way match): a price above the agreed one, more units than ordered, a line nobody ordered, another supplier's or an unknown order goes to review. With `--po-ledger` the units billed on exported invoices count too, so the same order billed twice is caught, and with `--goods-receipts` billing for goods that have not arrived is held (three-way match). Measured end to end from PDF: 242 of 242 seeded deviations flagged, no false alarms.
 - **Review workflow**: `invoice-agent review` lists the queue, approves an invoice (with corrections, re-checked before it is accepted) or rejects it, and logs every changed field.
 - **Credit notes**: recognised in English, Finnish and Swedish wording, stored and exported with negative amounts; a document type that disagrees with the wording goes to review.
 - **Untrusted input**: invoice text is passed to Claude as delimited data, CSV cells cannot start a spreadsheet formula, and an unreadable PDF fails alone instead of stopping the folder.
@@ -63,7 +63,8 @@ flowchart LR
     V -->|errors, retries left| C
     V --> M[supplier register<br/>optional]
     M --> P[purchase order match<br/>optional]
-    P --> S[confidence per field]
+    P --> G[goods receipts<br/>optional, three-way]
+    G --> S[confidence per field]
     S -->|all fields >= 0.7| OUT[JSON record]
     S -->|any field < 0.7| Q[(review queue JSONL)]
     Q -->|review approve, checks re-run| OUT
@@ -162,7 +163,22 @@ A lower price and a partial delivery are fine, and the 0.5 % tolerance absorbs r
 
 **Billed across invoices.** `export-csv --po-ledger billed.jsonl` appends the units of every exported invoice per order line (a credit note gives them back), and `extract --po-ledger billed.jsonl` adds them to the quantity check. Without the ledger a second invoice for the full quantity of an order passes whenever it carries a new invoice number. Only exported invoices count, so two invoices for the same order in one folder are not compared with each other until the first one is exported.
 
-**Not covered:** there is no goods receipt, so this is a two-way match, not a three-way one: billing for units that were ordered but not delivered yet passes.
+**Three-way match.** The order says what was agreed; the goods receipt says what the warehouse booked in. With `--goods-receipts receipts.csv` an invoice may bill at most the received quantity of each order line, counting the units on earlier invoices in the ledger:
+
+```bash
+# po_number;description;quantity;received_on   (one row per delivery; a return is a negative row)
+invoice-agent generate samples/ --count 20 --purchase-orders orders.csv --goods-receipts receipts.csv
+invoice-agent extract samples/ --out out/ --purchase-orders orders.csv \
+    --po-ledger billed.jsonl --goods-receipts receipts.csv
+```
+
+| finding | severity | effect |
+|---|---|---|
+| more units billed (this invoice plus earlier ones) than received; the message says when nothing at all was received on the order | error | line confidence 0.2, review, not exported until approved |
+
+Billing more than was *ordered* is reported once, as the order error above, not again against the receipt. The API re-reads `INVOICE_AGENT_GOODS_RECEIPTS` on every request, because deliveries are booked in during the day, and checks it once at start-up so a broken file stops the service.
+
+**Not covered:** service lines that never get a goods receipt (consulting hours, subscriptions) are held like undelivered goods when receipts are on; there is no per-line "no receipt needed" flag yet.
 
 `extract --out` also writes `_summary.json`: files ok, needing review and failed, and the fields that most often sent invoices to review.
 
@@ -290,9 +306,21 @@ The register in this measurement knows every supplier and account, so it shows w
 | rest of a partial delivery (ledger) | pass | 0 / 22 flagged | 0 / 123 flagged |
 | matching invoice, unchanged | pass | 0 / 22 flagged | 0 / 128 flagged |
 
+With `eval-po --goods-receipts` every order is also fully received, every deviation above runs again with the receipts in place (same counts, all still flagged or passed as expected), and these deviations change what was received instead of the invoice. Measured 2026-12-23:
+
+| receipt deviation | expected | eval set (30) | held out (200) |
+|---|---|---|---|
+| goods not received yet (no receipt for the order) | flag | 22 / 22 | 128 / 128 |
+| one unit of a line not received | flag | 22 / 22 | 128 / 128 |
+| received in two deliveries | pass | 0 / 22 flagged | 0 / 123 flagged |
+| extra units received and sent back (negative row) | pass | 0 / 22 flagged | 0 / 128 flagged |
+| partial delivery billed as received | pass | 0 / 22 flagged | 0 / 123 flagged |
+
+In total 242 of 242 deviations flagged on the eval set (1408 of 1408 held out) and 0 of 175 acceptable invoices flagged (0 of 988). The two-way run has no receipt check, so the first two rows would pass there by design.
+
 The checks are deterministic, so 100 % here says the rules do what they claim on these deviations, not that every real mismatch is caught (see "not covered" above). 8 of the 30 eval invoices and 72 of the 200 held-out ones use label wording the regex baseline cannot read; they fail extraction and are left out of the rates.
 
-CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 70% (just under the measured baseline). It also fails if the review queue flags less than 83% of the injected errors without a supplier register (94% with one), or flags any correct invoice, and if the purchase order match misses a deviation or flags an acceptable invoice.
+CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 70% (just under the measured baseline). It also fails if the review queue flags less than 83% of the injected errors without a supplier register (94% with one), or flags any correct invoice, and if the purchase order match, two-way or three-way, misses a deviation or flags an acceptable invoice.
 
 ## License
 
