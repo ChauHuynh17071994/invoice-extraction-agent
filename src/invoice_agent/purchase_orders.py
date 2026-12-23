@@ -33,6 +33,7 @@ from .suppliers import normalise_vat_id
 from .validation import Issue
 
 if TYPE_CHECKING:
+    from .goods_receipts import GoodsReceiptRegister
     from .schema import Invoice
 
 PRICE_TOLERANCE = Decimal("0.005")
@@ -214,8 +215,9 @@ def po_issues(
     register: PurchaseOrderRegister,
     price_tolerance: Decimal = PRICE_TOLERANCE,
     ledger: BilledLedger | None = None,
+    receipts: GoodsReceiptRegister | None = None,
 ) -> list[Issue]:
-    """Two-way match of the invoice against its purchase order.
+    """Two-way match of the invoice against its purchase order, three-way with ``receipts``.
 
     - no PO number on the invoice, or one that is not in the register: warning
       (a misread number, or an order placed outside the purchasing system)
@@ -223,6 +225,8 @@ def po_issues(
     - a unit price above the agreed price (beyond ``price_tolerance``): **error**
     - more units billed than ordered, summed over the invoice's lines: **error**
     - a line that is not on the order: warning
+    - with ``receipts``: more units billed than received (goods still on the way,
+      or never delivered): **error**, unless more than the order was billed already
 
     A price *below* the order is fine. Credit notes are only matched on PO,
     supplier and currency.
@@ -278,8 +282,8 @@ def po_issues(
         key = normalise_description(ordered.description)
         earlier = ledger.billed(order.po_number, ordered.description) if ledger else Decimal(0)
         billed[key] = billed.get(key, earlier) + line.quantity
+        before = f", {earlier} of them on earlier invoices" if earlier else ""
         if billed[key] > ordered.quantity:
-            before = f", {earlier} of them on earlier invoices" if earlier else ""
             issues.append(
                 Issue(
                     f"line_items.{i}.quantity",
@@ -287,4 +291,17 @@ def po_issues(
                     f"{ordered.quantity} ordered",
                 )
             )
+        elif receipts is not None:
+            received = receipts.received(order.po_number, ordered.description)
+            if billed[key] > received:
+                none_yet = (
+                    "" if receipts.has_order(order.po_number) else ", nothing received on the order"
+                )
+                issues.append(
+                    Issue(
+                        f"line_items.{i}.quantity",
+                        f"{billed[key]} x {ordered.description!r} billed{before}, "
+                        f"{received} received{none_yet}",
+                    )
+                )
     return issues

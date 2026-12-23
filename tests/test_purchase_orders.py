@@ -2,6 +2,7 @@ from decimal import Decimal
 
 import pytest
 
+from invoice_agent.goods_receipts import GoodsReceiptRegister
 from invoice_agent.purchase_orders import (
     BilledLedger,
     PurchaseOrderError,
@@ -10,6 +11,7 @@ from invoice_agent.purchase_orders import (
     po_issues,
 )
 from invoice_agent.schema import Invoice
+from invoice_agent.validation import Issue
 
 CSV = """\
 po_number;supplier_vat_id;currency;description;quantity;unit_price
@@ -197,3 +199,56 @@ def test_ledger_ignores_invoices_without_po_and_save_without_path_is_a_no_op(tmp
     ledger.record(_invoice(po_number=None), "x.pdf")
     ledger.save()
     assert ledger.billed(None, "Torque wrench") == 0
+
+
+# --- three-way match with goods receipts ------------------------------------
+
+RECEIVED = GoodsReceiptRegister.from_csv(
+    "po_number;description;quantity\n"
+    "PO-4500012;Torque wrench;6\n"
+    "PO-4500012;Torque wrench;4\n"
+    "PO-4500012;Safety gloves (pair);20\n"
+)
+
+
+def _three_way(invoice: Invoice, **kwargs) -> list[Issue]:
+    return po_issues(invoice, REG, receipts=RECEIVED, **kwargs)
+
+
+def test_billing_what_was_received_passes():
+    assert _three_way(_invoice(lines=[("Torque wrench", "10", "45.50")])) == []
+    assert _three_way(_invoice(lines=[("Safety gloves (pair)", "20", "6.90")])) == []
+
+
+def test_billing_more_than_received_is_an_error():
+    issues = _three_way(_invoice())  # 40 gloves billed, 20 arrived
+    assert [(i.field, i.severity) for i in issues] == [("line_items.1.quantity", "error")]
+    assert "40 x 'Safety gloves (pair)' billed, 20 received" in issues[0].message
+
+
+def test_order_with_nothing_received_says_so():
+    nothing = GoodsReceiptRegister.from_csv("po_number;description;quantity\nPO-1;Desk;1\n")
+    issues = po_issues(_invoice(), REG, receipts=nothing)
+    assert [i.field for i in issues] == ["line_items.0.quantity", "line_items.1.quantity"]
+    assert issues[0].message.endswith("0 received, nothing received on the order")
+
+
+def test_received_quantity_counts_units_billed_on_earlier_invoices():
+    ledger = BilledLedger()
+    ledger.record(_invoice(lines=[("Safety gloves (pair)", "15", "6.90")]), "inv-1.pdf")
+    rest = _invoice(lines=[("Safety gloves (pair)", "5", "6.90")])
+    assert _three_way(rest, ledger=ledger) == []
+    too_many = _invoice(lines=[("Safety gloves (pair)", "6", "6.90")])
+    issues = _three_way(too_many, ledger=ledger)
+    assert "15 of them on earlier invoices, 20 received" in issues[0].message
+
+
+def test_more_than_ordered_is_reported_once_not_also_against_the_receipt():
+    issues = _three_way(_invoice(lines=[("Torque wrench", "12", "45.50")]))
+    assert len(issues) == 1
+    assert issues[0].message.endswith("10 ordered")
+
+
+def test_credit_note_is_not_matched_against_receipts():
+    credit = _invoice(document_type="credit_note", lines=[("Safety gloves (pair)", "40", "-6.90")])
+    assert _three_way(credit) == []
