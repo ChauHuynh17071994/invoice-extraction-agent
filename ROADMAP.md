@@ -112,5 +112,6 @@ v0.6/v0.7 compare the invoice with the order only, so billing for units that wer
 - [x] `extract --goods-receipts` / `INVOICE_AGENT_GOODS_RECEIPTS`: receipt issues route to review
 - [x] `generate --goods-receipts` writes receipts for the full ordered quantities
 - [x] `eval-po`: deviations "billed before delivery" (flag) and "billed what was received" (pass), measured
+- [x] Order lines marked `goods_receipt=no` (services) skip the receipt check
 - [x] CI gate and a Docker smoke test with goods receipts
 - [ ] README and changelog: three-way match section with measured numbers

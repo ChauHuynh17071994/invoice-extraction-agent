@@ -13,6 +13,9 @@ The register is a CSV export of open order lines, one row per line:
     PO-4500012;FI07375462;EUR;Safety gloves (pair);40;6.90
 
 ``;`` and ``,`` are both accepted as delimiters; ``currency`` defaults to EUR.
+An optional ``goods_receipt`` column (``yes`` default, ``no``) marks lines that
+never get a goods receipt, such as consulting hours or a subscription; the
+three-way match leaves them to the two-way checks.
 PO numbers and VAT ids are compared without spaces, dashes and case, descriptions
 without case and repeated whitespace.
 """
@@ -39,7 +42,17 @@ if TYPE_CHECKING:
 PRICE_TOLERANCE = Decimal("0.005")
 """A unit price may be up to 0.5 % above the order (rounding in the supplier's system)."""
 REQUIRED_COLUMNS = ("po_number", "supplier_vat_id", "description", "quantity", "unit_price")
-COLUMNS = ("po_number", "supplier_vat_id", "currency", "description", "quantity", "unit_price")
+COLUMNS = (
+    "po_number",
+    "supplier_vat_id",
+    "currency",
+    "description",
+    "quantity",
+    "unit_price",
+    "goods_receipt",
+)
+NO = frozenset({"no", "n", "false", "0", "ei"})
+YES = frozenset({"", "yes", "y", "true", "1", "kyllä", "kylla"})
 
 
 def normalise_po(value: str | None) -> str:
@@ -57,6 +70,8 @@ class OrderLine:
     quantity: Decimal
     unit_price: Decimal
     """Agreed net price per unit."""
+    receipt_required: bool = True
+    """False for services: billed without a goods receipt in a three-way match."""
 
 
 @dataclass
@@ -116,9 +131,15 @@ class PurchaseOrderRegister:
             quantity = _decimal(row.get("quantity", ""), "quantity", n)
             if quantity <= 0:
                 raise PurchaseOrderError(f"line {n}: quantity must be positive")
+            flag = row.get("goods_receipt", "").casefold()
+            if flag not in YES | NO:
+                raise PurchaseOrderError(f"line {n}: goods_receipt {flag!r} is not yes or no")
             order.lines.append(
                 OrderLine(
-                    row["description"], quantity, _decimal(row["unit_price"], "unit_price", n)
+                    row["description"],
+                    quantity,
+                    _decimal(row["unit_price"], "unit_price", n),
+                    receipt_required=flag not in NO,
                 )
             )
         return cls(orders)
@@ -152,6 +173,7 @@ class PurchaseOrderRegister:
                         ln.description,
                         format(ln.quantity.normalize(), "f"),
                         format(ln.unit_price, "f"),
+                        "yes" if ln.receipt_required else "no",
                     ]
                 )
         return buf.getvalue()
@@ -226,7 +248,8 @@ def po_issues(
     - more units billed than ordered, summed over the invoice's lines: **error**
     - a line that is not on the order: warning
     - with ``receipts``: more units billed than received (goods still on the way,
-      or never delivered): **error**, unless more than the order was billed already
+      or never delivered): **error**, unless more than the order was billed already;
+      order lines marked ``goods_receipt=no`` are not checked against receipts
 
     A price *below* the order is fine. Credit notes are only matched on PO,
     supplier and currency.
@@ -291,7 +314,7 @@ def po_issues(
                     f"{ordered.quantity} ordered",
                 )
             )
-        elif receipts is not None:
+        elif receipts is not None and ordered.receipt_required:
             received = receipts.received(order.po_number, ordered.description)
             if billed[key] > received:
                 none_yet = (

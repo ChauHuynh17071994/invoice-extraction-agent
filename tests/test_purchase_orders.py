@@ -252,3 +252,30 @@ def test_more_than_ordered_is_reported_once_not_also_against_the_receipt():
 def test_credit_note_is_not_matched_against_receipts():
     credit = _invoice(document_type="credit_note", lines=[("Safety gloves (pair)", "40", "-6.90")])
     assert _three_way(credit) == []
+
+
+def test_service_lines_marked_no_goods_receipt_skip_the_receipt_check():
+    text = (
+        "po_number;supplier_vat_id;description;quantity;unit_price;goods_receipt\n"
+        "PO-4500012;FI07375462;Torque wrench;10;45.50;yes\n"
+        "PO-4500012;FI07375462;Installation, hour;8;80.00;No\n"
+    )
+    orders = PurchaseOrderRegister.from_csv(text)
+    assert [ln.receipt_required for ln in orders.get("PO-4500012").lines] == [True, False]
+    lines = [("Torque wrench", "10", "45.50"), ("Installation, hour", "8", "80.00")]
+    issues = po_issues(_invoice(lines=lines), orders, receipts=RECEIVED)
+    assert issues == []  # 10 wrenches received; the hours need no receipt
+    more_hours = _invoice(lines=[("Installation, hour", "9", "80.00")])
+    assert [i.message for i in po_issues(more_hours, orders, receipts=RECEIVED)] == [
+        "9 x 'Installation, hour' billed, 8 ordered"
+    ]
+    assert PurchaseOrderRegister.from_csv(orders.to_csv()).orders == orders.orders
+
+
+def test_goods_receipt_flag_must_be_yes_or_no():
+    text = (
+        "po_number;supplier_vat_id;description;quantity;unit_price;goods_receipt\n"
+        "PO-1;FI1;Desk;1;1;maybe\n"
+    )
+    with pytest.raises(PurchaseOrderError, match="goods_receipt 'maybe' is not yes or no"):
+        PurchaseOrderRegister.from_csv(text)

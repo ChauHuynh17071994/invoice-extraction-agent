@@ -178,7 +178,9 @@ invoice-agent extract samples/ --out out/ --purchase-orders orders.csv \
 
 Billing more than was *ordered* is reported once, as the order error above, not again against the receipt. The API re-reads `INVOICE_AGENT_GOODS_RECEIPTS` on every request, because deliveries are booked in during the day, and checks it once at start-up so a broken file stops the service.
 
-**Not covered:** service lines that never get a goods receipt (consulting hours, subscriptions) are held like undelivered goods when receipts are on; there is no per-line "no receipt needed" flag yet.
+Service lines that never get a goods receipt (consulting hours, a subscription) are marked in the order file with an optional last column, `goods_receipt` = `no` (default `yes`); they are still checked against the ordered quantity and price, but not against receipts.
+
+**Not covered:** the receipt says how many units arrived, not whether they were accepted; quality inspection and blocked stock are outside this check.
 
 `extract --out` also writes `_summary.json`: files ok, needing review and failed, and the fields that most often sent invoices to review.
 
