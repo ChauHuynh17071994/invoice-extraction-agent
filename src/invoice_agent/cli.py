@@ -136,6 +136,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 def _cmd_generate(args: argparse.Namespace) -> int:
     from .synth import (
         eval_set,
+        goods_receipts,
         make_credit_note,
         make_invoice,
         purchase_orders,
@@ -149,6 +150,9 @@ def _cmd_generate(args: argparse.Namespace) -> int:
     else:
         make = make_credit_note if args.credit_notes else make_invoice
         items = [make(s) for s in range(args.start_seed, args.start_seed + args.count)]
+    if args.goods_receipts and not args.purchase_orders:
+        print("error: --goods-receipts needs --purchase-orders", file=sys.stderr)
+        return 2
     if args.purchase_orders:
         items = with_purchase_orders(items)
     out = write_items(args.out, items)
@@ -165,6 +169,12 @@ def _cmd_generate(args: argparse.Namespace) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(orders.to_csv(), encoding="utf-8")
         print(f"wrote {len(orders)} matching purchase orders to {path}", file=sys.stderr)
+    if args.goods_receipts:
+        receipts = goods_receipts(items)
+        path = Path(args.goods_receipts)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(receipts.to_csv(), encoding="utf-8")
+        print(f"wrote {len(receipts)} goods receipt lines to {path}", file=sys.stderr)
     return 0
 
 
@@ -478,6 +488,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--purchase-orders",
         metavar="CSV",
         help="print a PO number on each invoice and write the matching open order lines",
+    )
+    gen.add_argument(
+        "--goods-receipts",
+        metavar="CSV",
+        help="with --purchase-orders: also write receipts for everything ordered",
     )
     gen.set_defaults(func=_cmd_generate)
     return parser

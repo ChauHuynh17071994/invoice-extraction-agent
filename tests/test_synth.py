@@ -174,3 +174,37 @@ def test_invoices_without_po_print_no_po_line(tmp_path):
     text = pdf_to_text(render_pdf(item, tmp_path / "a.pdf")).text
     assert "PO number" not in text
     assert len(purchase_orders([item])) == 0
+
+
+def test_goods_receipts_cover_what_the_invoices_bill():
+    from invoice_agent.purchase_orders import po_issues
+    from invoice_agent.synth import (
+        goods_receipts,
+        make_credit_note,
+        make_invoice,
+        purchase_orders,
+        with_purchase_orders,
+    )
+
+    items = with_purchase_orders([make_invoice(1), make_invoice(4), make_credit_note(2)])
+    receipts = goods_receipts(items)
+    orders = purchase_orders(items)
+    invoices = [it.invoice for it in items[:2]]
+    assert len(receipts) == sum(len(inv.line_items) for inv in invoices)  # no credit note
+    assert receipts.lines[0].received_on == invoices[0].issue_date.isoformat()
+    for inv in invoices:
+        assert po_issues(inv, orders, receipts=receipts) == []
+
+
+def test_generate_writes_goods_receipts(tmp_path, capsys):
+    from invoice_agent.cli import main
+    from invoice_agent.goods_receipts import GoodsReceiptRegister
+
+    grn, po = tmp_path / "grn.csv", tmp_path / "po.csv"
+    args = ["generate", str(tmp_path / "in"), "--count", "2", "--purchase-orders", str(po)]
+    assert main([*args, "--goods-receipts", str(grn)]) == 0
+    assert "goods receipt lines" in capsys.readouterr().err
+    assert GoodsReceiptRegister.load(grn).has_order("PO-4500002")
+    no_po = ["generate", str(tmp_path / "x"), "--goods-receipts", str(grn)]
+    assert main(no_po) == 2
+    assert "--goods-receipts needs --purchase-orders" in capsys.readouterr().err

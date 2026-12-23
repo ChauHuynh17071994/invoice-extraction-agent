@@ -19,6 +19,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from .finnish import make_iban, make_reference, y_tunnus_check_digit
+from .goods_receipts import GoodsReceiptRegister, ReceiptLine
 from .purchase_orders import OrderLine, PurchaseOrder, PurchaseOrderRegister, normalise_po
 from .schema import Invoice, LineItem, Party
 from .suppliers import Supplier, SupplierRegister, normalise_iban
@@ -452,3 +453,18 @@ def purchase_orders(items: list[SyntheticInvoice]) -> PurchaseOrderRegister:
         order = PurchaseOrder(inv.po_number, inv.supplier.vat_id or "", inv.currency, lines)
         orders[normalise_po(inv.po_number)] = order
     return PurchaseOrderRegister(orders)
+
+
+def goods_receipts(items: list[SyntheticInvoice]) -> GoodsReceiptRegister:
+    """Receipts for everything the invoices in ``items`` bill, booked on the issue date.
+
+    The "all delivered" case for a three-way match. Items without a PO number and
+    credit notes are left out.
+    """
+    lines = [
+        ReceiptLine(inv.po_number, line.description, line.quantity, inv.issue_date.isoformat())
+        for inv in (item.invoice for item in items)
+        if inv.po_number and inv.document_type != "credit_note"
+        for line in inv.line_items
+    ]
+    return GoodsReceiptRegister(lines)
