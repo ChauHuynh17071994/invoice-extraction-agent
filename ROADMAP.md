@@ -103,3 +103,14 @@ v0.6 matches one invoice at a time, so a second invoice for the full quantity of
 - [x] `export-csv --po-ledger` records exported invoices; `extract --po-ledger` (and `INVOICE_AGENT_PO_LEDGER`) counts them in the quantity check
 - [x] `eval-po`: deviation "order billed again in full" against a ledger, measured and gated
 - [x] README and changelog: close the "not covered yet" note with measured numbers
+
+## v0.8 — three-way match (goods receipts)
+v0.6/v0.7 compare the invoice with the order only, so billing for units that were ordered but not delivered yet passes. A three-way match also checks the goods receipt: pay for what arrived.
+- [ ] Release 0.6.0 (v0.7): version bump and changelog
+- [ ] Goods receipt register: load a CSV of received quantities per order line (returns as negative rows)
+- [ ] Match check: more units billed (with earlier invoices) than received is an error; an order with nothing received yet is named in the message
+- [ ] `extract --goods-receipts` / `INVOICE_AGENT_GOODS_RECEIPTS`: receipt issues route to review
+- [ ] `generate --goods-receipts` writes receipts for the full ordered quantities
+- [ ] `eval-po`: deviations "billed before delivery" (flag) and "billed what was received" (pass), measured
+- [ ] CI gate and a Docker smoke test with goods receipts
+- [ ] README and changelog: three-way match section with measured numbers
