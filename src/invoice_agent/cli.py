@@ -225,7 +225,8 @@ def _cmd_eval_po(args: argparse.Namespace) -> int:
     from .evaluate_po import run_po_eval, to_markdown, write_report
     from .evaluate_review import held_out
 
-    report = run_po_eval(held_out(args.held_out) if args.held_out else None)
+    items = held_out(args.held_out) if args.held_out else None
+    report = run_po_eval(items, goods_receipts_on=args.goods_receipts)
     json_path, md_path = write_report(report, args.out)
     print(to_markdown(report))
     print(f"reports: {json_path}, {md_path}", file=sys.stderr)
@@ -407,6 +408,11 @@ def build_parser() -> argparse.ArgumentParser:
     po.add_argument("--out", default="reports", help="folder for JSON + markdown reports")
     po.add_argument(
         "--held-out", type=int, metavar="N", help="use N invoices outside the eval set instead"
+    )
+    po.add_argument(
+        "--goods-receipts",
+        action="store_true",
+        help="three-way: also receive the orders and add deviations in what was received",
     )
     po.add_argument("--min-detection", type=float, help="gate: share of deviations flagged")
     po.add_argument(
