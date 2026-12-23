@@ -109,7 +109,7 @@ v0.6/v0.7 compare the invoice with the order only, so billing for units that wer
 - [x] Release 0.6.0 (v0.7): version bump and changelog
 - [x] Goods receipt register: load a CSV of received quantities per order line (returns as negative rows)
 - [x] Match check: more units billed (with earlier invoices) than received is an error; an order with nothing received yet is named in the message
-- [ ] `extract --goods-receipts` / `INVOICE_AGENT_GOODS_RECEIPTS`: receipt issues route to review
+- [x] `extract --goods-receipts` / `INVOICE_AGENT_GOODS_RECEIPTS`: receipt issues route to review
 - [ ] `generate --goods-receipts` writes receipts for the full ordered quantities
 - [ ] `eval-po`: deviations "billed before delivery" (flag) and "billed what was received" (pass), measured
 - [ ] CI gate and a Docker smoke test with goods receipts

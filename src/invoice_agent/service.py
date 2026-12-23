@@ -6,6 +6,7 @@ from collections import Counter
 from typing import Any
 
 from .extractors import ExtractionError, Extractor
+from .goods_receipts import GoodsReceiptRegister
 from .pipeline import MAX_RETRIES, run_extraction
 from .purchase_orders import BilledLedger, PurchaseOrderRegister, po_issues
 from .review import ReviewQueue, low_confidence, triage
@@ -25,13 +26,15 @@ def build_record(
     register: SupplierRegister | None = None,
     orders: PurchaseOrderRegister | None = None,
     billed: BilledLedger | None = None,
+    receipts: GoodsReceiptRegister | None = None,
 ) -> dict[str, Any]:
     """Extract, validate, score confidence and (optionally) queue for review.
 
     With a supplier ``register`` the invoice is also compared with the supplier master
     data after extraction; those issues count like validation issues for the confidence,
     the review queue and ``ok``. The same goes for the purchase order match with ``orders``,
-    which counts units already billed on exported invoices when ``billed`` is given.
+    which counts units already billed on exported invoices when ``billed`` is given and
+    becomes a three-way match (billed against received) with goods ``receipts``.
     """
     try:
         result = run_extraction(extractor, text, max_retries=max_retries)
@@ -40,7 +43,10 @@ def build_record(
     if register is not None:
         result.issues = [*result.issues, *register_issues(result.invoice, register)]
     if orders is not None:
-        result.issues = [*result.issues, *po_issues(result.invoice, orders, ledger=billed)]
+        result.issues = [
+            *result.issues,
+            *po_issues(result.invoice, orders, ledger=billed, receipts=receipts),
+        ]
     scores, needs_review = triage(source, result, text, queue)
     return {
         "source": source,

@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 from invoice_agent.cli import main
 from invoice_agent.synth import generate
@@ -307,3 +308,43 @@ def test_po_ledger_without_purchase_orders_is_a_usage_error(tmp_path, capsys):
     args = ["extract", str(tmp_path / "in"), "--po-ledger", str(tmp_path / "b.jsonl")]
     assert main(args) == 2
     assert "--po-ledger needs --purchase-orders" in capsys.readouterr().err
+
+
+def _receipts(orders_csv: Path, short: int | None = None) -> str:
+    """Everything ordered was received, except order number ``short`` (nothing arrived)."""
+    from invoice_agent.purchase_orders import PurchaseOrderRegister
+
+    rows = ["po_number;description;quantity"]
+    for n, order in enumerate(PurchaseOrderRegister.load(orders_csv).orders.values()):
+        if n != short:
+            rows += [f"{order.po_number};{ln.description};{ln.quantity}" for ln in order.lines]
+    return "\n".join(rows) + "\n"
+
+
+def test_goods_receipts_hold_an_invoice_for_goods_not_received(tmp_path, capsys):
+    folder, orders = tmp_path / "in", tmp_path / "orders.csv"
+    assert main(["generate", str(folder), "--count", "2", "--purchase-orders", str(orders)]) == 0
+    receipts = tmp_path / "grn.csv"
+    receipts.write_text(_receipts(orders, short=1), encoding="utf-8")
+    out = tmp_path / "out"
+    args = ["extract", str(folder), "--out", str(out), "--purchase-orders", str(orders)]
+    assert main([*args, "--goods-receipts", str(receipts)]) == 0
+    assert not json.loads((out / "inv-001.json").read_text())["needs_review"]
+    held = json.loads((out / "inv-002.json").read_text())
+    assert held["needs_review"] and not held["ok"]
+    assert any("nothing received on the order" in issue for issue in held["issues"])
+
+
+def test_goods_receipts_need_purchase_orders_and_a_readable_file(tmp_path, capsys):
+    generate(tmp_path / "in", 1)
+    grn = tmp_path / "grn.csv"
+    grn.write_text("po_number;quantity\nPO-1;1\n", encoding="utf-8")
+    assert main(["extract", str(tmp_path / "in"), "--goods-receipts", str(grn)]) == 2
+    assert "--goods-receipts needs --purchase-orders" in capsys.readouterr().err
+    orders = tmp_path / "orders.csv"
+    orders.write_text(
+        "po_number;supplier_vat_id;description;quantity;unit_price\nPO-1;FI1;Desk;1;1\n"
+    )
+    args = ["extract", str(tmp_path / "in"), "--purchase-orders", str(orders)]
+    assert main([*args, "--goods-receipts", str(grn)]) == 2
+    assert "goods receipts are missing column(s): description" in capsys.readouterr().err

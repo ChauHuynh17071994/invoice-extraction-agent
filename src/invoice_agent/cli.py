@@ -19,6 +19,7 @@ from typing import Any
 
 from . import __version__
 from .extractors import Extractor, RegexExtractor
+from .goods_receipts import GoodsReceiptError, GoodsReceiptRegister
 from .pdf_text import pdf_to_text
 from .pipeline import MAX_RETRIES
 from .purchase_orders import BilledLedger, PurchaseOrderError, PurchaseOrderRegister
@@ -61,13 +62,16 @@ def extract_file(
     register: SupplierRegister | None = None,
     orders: PurchaseOrderRegister | None = None,
     billed: BilledLedger | None = None,
+    receipts: GoodsReceiptRegister | None = None,
 ) -> dict[str, Any]:
     """One record per file; an unreadable file is a failed record, not a crash of the batch."""
     try:
         text = read_text(path)
     except (ValueError, OSError) as exc:  # corrupt, encrypted, scanned, not UTF-8, no permission
         return failed_record(path.name, extractor, str(exc))
-    return build_record(path.name, text, extractor, max_retries, queue, register, orders, billed)
+    return build_record(
+        path.name, text, extractor, max_retries, queue, register, orders, billed, receipts
+    )
 
 
 def _cmd_extract(args: argparse.Namespace) -> int:
@@ -89,13 +93,23 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     if args.po_ledger and orders is None:
         print("error: --po-ledger needs --purchase-orders", file=sys.stderr)
         return 2
+    if args.goods_receipts and orders is None:
+        print("error: --goods-receipts needs --purchase-orders", file=sys.stderr)
+        return 2
+    try:
+        receipts = GoodsReceiptRegister.load(args.goods_receipts) if args.goods_receipts else None
+    except (OSError, GoodsReceiptError) as exc:
+        print(f"error: goods receipts: {exc}", file=sys.stderr)
+        return 2
     billed = BilledLedger(args.po_ledger) if args.po_ledger else None
     extractor = make_extractor(args.extractor, args.model)
     queue = ReviewQueue(Path(args.review_queue)) if args.review_queue else None
     out_dir = Path(args.out) if args.out else None
     records = []
     for path in files:
-        record = extract_file(path, extractor, args.max_retries, queue, register, orders, billed)
+        record = extract_file(
+            path, extractor, args.max_retries, queue, register, orders, billed, receipts
+        )
         records.append(record)
         rendered = json.dumps(record, indent=2, ensure_ascii=False)
         if out_dir:
@@ -343,6 +357,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="JSONL",
         help="units billed on earlier invoices (written by export-csv --po-ledger); "
         "they count towards the ordered quantity",
+    )
+    ext.add_argument(
+        "--goods-receipts",
+        metavar="CSV",
+        help="received quantities (po_number;description;quantity): billing more units "
+        "than were received goes to review (three-way match)",
     )
     ext.set_defaults(func=_cmd_extract)
 

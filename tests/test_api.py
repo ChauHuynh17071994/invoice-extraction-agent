@@ -117,3 +117,35 @@ def test_po_ledger_from_env_is_read_on_every_request(tmp_path, monkeypatch):
     billed.save()
     body = client.post("/extract", files={"file": ("b.pdf", data)}).json()
     assert body["needs_review"] is True and body["ok"] is False
+
+
+def test_goods_receipts_from_env_are_read_on_every_request(tmp_path, monkeypatch):
+    from invoice_agent.synth import purchase_orders, with_purchase_order
+
+    item = with_purchase_order(make_invoice(6), "PO-4500001")
+    data = render_pdf(item, tmp_path / "po.pdf").read_bytes()
+    orders, grn = tmp_path / "orders.csv", tmp_path / "grn.csv"
+    orders.write_text(purchase_orders([item]).to_csv())
+    grn.write_text("po_number;description;quantity\n")
+    monkeypatch.setenv("INVOICE_AGENT_PURCHASE_ORDERS", str(orders))
+    monkeypatch.setenv("INVOICE_AGENT_GOODS_RECEIPTS", str(grn))
+    client = TestClient(create_app())
+    body = client.post("/extract", files={"file": ("a.pdf", data)}).json()
+    assert body["needs_review"] is True
+    assert any("nothing received on the order" in issue for issue in body["issues"])
+
+    lines = [f"PO-4500001;{ln.description};{ln.quantity}" for ln in item.invoice.line_items]
+    grn.write_text("po_number;description;quantity\n" + "\n".join(lines) + "\n")
+    assert client.post("/extract", files={"file": ("b.pdf", data)}).json()["ok"] is True
+
+
+def test_broken_goods_receipts_stop_the_service_at_start_up(tmp_path, monkeypatch):
+    from invoice_agent.goods_receipts import GoodsReceiptError
+
+    orders, grn = tmp_path / "orders.csv", tmp_path / "grn.csv"
+    orders.write_text("po_number;supplier_vat_id;description;quantity;unit_price\n")
+    grn.write_text("po_number;quantity\n")
+    monkeypatch.setenv("INVOICE_AGENT_PURCHASE_ORDERS", str(orders))
+    monkeypatch.setenv("INVOICE_AGENT_GOODS_RECEIPTS", str(grn))
+    with pytest.raises(GoodsReceiptError):
+        create_app()
