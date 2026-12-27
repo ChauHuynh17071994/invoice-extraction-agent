@@ -141,6 +141,7 @@ def _cmd_generate(args: argparse.Namespace) -> int:
         make_invoice,
         purchase_orders,
         supplier_register,
+        with_payment_terms,
         with_purchase_orders,
         write_items,
     )
@@ -155,6 +156,8 @@ def _cmd_generate(args: argparse.Namespace) -> int:
         return 2
     if args.purchase_orders:
         items = with_purchase_orders(items)
+    if args.payment_terms:
+        items = with_payment_terms(items)
     out = write_items(args.out, items)
     print(f"wrote {len(items)} invoices (PDF + ground-truth JSON) to {out}", file=sys.stderr)
     if args.supplier_register:
@@ -499,6 +502,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--goods-receipts",
         metavar="CSV",
         help="with --purchase-orders: also write receipts for everything ordered",
+    )
+    gen.add_argument(
+        "--payment-terms",
+        action="store_true",
+        help="print early-payment discount terms for the suppliers that offer one",
     )
     gen.set_defaults(func=_cmd_generate)
     return parser

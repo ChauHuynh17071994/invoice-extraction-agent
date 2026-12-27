@@ -208,3 +208,41 @@ def test_generate_writes_goods_receipts(tmp_path, capsys):
     no_po = ["generate", str(tmp_path / "x"), "--goods-receipts", str(grn)]
     assert main(no_po) == 2
     assert "--goods-receipts needs --purchase-orders" in capsys.readouterr().err
+
+
+def test_payment_terms_follow_the_supplier_and_survive_the_pdf(tmp_path):
+    from invoice_agent.extractors import RegexExtractor
+    from invoice_agent.pdf_text import pdf_to_text
+    from invoice_agent.synth import (
+        DISCOUNT_TERMS,
+        make_invoice,
+        render_pdf,
+        with_payment_terms,
+    )
+
+    items = with_payment_terms([make_invoice(s) for s in range(1, 61)])
+    with_discount = [it for it in items if it.invoice.cash_discount]
+    assert with_discount, "seeds 1-60 should include discount suppliers"
+    for it in items:
+        inv = it.invoice
+        net = (inv.due_date - inv.issue_date).days
+        if inv.cash_discount:
+            assert inv.supplier.name in DISCOUNT_TERMS and net in (14, 30)
+            assert inv.cash_discount.days < net
+        else:
+            assert inv.supplier.name not in DISCOUNT_TERMS or net == 7
+    item = with_discount[0]
+    pdf = render_pdf(item, tmp_path / "terms.pdf")
+    got = RegexExtractor().extract(pdf_to_text(pdf).text)
+    assert got.cash_discount == item.invoice.cash_discount
+
+
+def test_finnish_payment_terms_wording():
+    from invoice_agent.schema import CashDiscount
+    from invoice_agent.synth import make_invoice, payment_terms_line
+
+    inv = make_invoice(1).invoice
+    net = (inv.due_date - inv.issue_date).days
+    inv = inv.model_copy(update={"cash_discount": CashDiscount(percent="1.5", days=5)})
+    assert payment_terms_line(inv, finnish=True) == ("Maksuehto", f"1,5 % 5 pv, {net} pv netto")
+    assert payment_terms_line(inv) == ("Payment terms", f"1.5 % 5 days, net {net} days")

@@ -21,7 +21,7 @@ from pathlib import Path
 from .finnish import make_iban, make_reference, y_tunnus_check_digit
 from .goods_receipts import GoodsReceiptRegister, ReceiptLine
 from .purchase_orders import OrderLine, PurchaseOrder, PurchaseOrderRegister, normalise_po
-from .schema import Invoice, LineItem, Party
+from .schema import CashDiscount, Invoice, LineItem, Party
 from .suppliers import Supplier, SupplierRegister, normalise_iban
 
 CENT = Decimal("0.01")
@@ -305,6 +305,8 @@ def render_pdf(item: SyntheticInvoice, path: str | Path) -> Path:
     if inv.po_number:  # only printed when set, so the eval set PDFs stay as they were
         finnish = labels["number"].startswith("Laskun")
         meta.append((labels.get("po", "Tilausnumero" if finnish else "PO number"), inv.po_number))
+    if inv.cash_discount:  # only printed when set, like the PO number
+        meta.append(payment_terms_line(inv, finnish=labels["number"].startswith("Laskun")))
     for label, value in meta:
         if item.variant != "clean" and value == "-":
             continue  # only clean invoices print "-" for a missing field
@@ -468,3 +470,50 @@ def goods_receipts(items: list[SyntheticInvoice]) -> GoodsReceiptRegister:
         for line in inv.line_items
     ]
     return GoodsReceiptRegister(lines)
+
+
+DISCOUNT_TERMS = {
+    "Pohjola Tools Oy": Decimal("2"),
+    "Lumikki Office Supplies Oy": Decimal("1.5"),
+    "Saimaa Freight Oy": Decimal("1"),
+}
+"""Suppliers that offer an early-payment discount, and how much (percent)."""
+DISCOUNT_DAYS = {14: 7, 30: 10}
+"""Discount period for each net term; 7-day invoices offer no discount."""
+
+
+def payment_terms_line(invoice: Invoice, finnish: bool = False) -> tuple[str, str]:
+    """``("Payment terms", "2 % 10 days, net 30 days")`` or the Finnish wording."""
+    discount = invoice.cash_discount
+    net = (invoice.due_date - invoice.issue_date).days if invoice.due_date else None
+    pct = f"{discount.percent.normalize():f}" if discount else ""
+    if finnish:
+        pct = pct.replace(".", ",")
+        terms = f"{pct} % {discount.days} pv" if discount else ""
+        if net is not None:
+            terms = f"{terms}, {net} pv netto" if terms else f"{net} pv netto"
+        return "Maksuehto", terms
+    terms = f"{pct} % {discount.days} days" if discount else ""
+    if net is not None:
+        terms = f"{terms}, net {net} days" if terms else f"net {net} days"
+    return "Payment terms", terms
+
+
+def with_payment_terms(items: list[SyntheticInvoice]) -> list[SyntheticInvoice]:
+    """Give invoices of the ``DISCOUNT_TERMS`` suppliers their early-payment discount.
+
+    Only invoices with 14 or 30 days net get one (7 or 10 days to take it); the
+    others and credit notes are returned unchanged.
+    """
+    out = []
+    for item in items:
+        inv = item.invoice
+        pct = DISCOUNT_TERMS.get(inv.supplier.name)
+        net = (inv.due_date - inv.issue_date).days if inv.due_date else None
+        if pct and net in DISCOUNT_DAYS and inv.document_type == "invoice":
+            discount = CashDiscount(percent=pct, days=DISCOUNT_DAYS[net])
+            item = dataclasses.replace(
+                item, invoice=inv.model_copy(update={"cash_discount": discount})
+            )
+        out.append(item)
+    return out
