@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 2026-12-27
 
 Three-way match with goods receipts (roadmap v0.8).
 
