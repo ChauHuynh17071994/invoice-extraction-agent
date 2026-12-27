@@ -115,3 +115,17 @@ v0.6/v0.7 compare the invoice with the order only, so billing for units that wer
 - [x] Order lines marked `goods_receipt=no` (services) skip the receipt check
 - [x] CI gate and a Docker smoke test with goods receipts
 - [x] README and changelog: three-way match section with measured numbers
+
+## v0.9 — payment proposal
+Approved invoices still have to be paid: on time, once, to the account on file, net of credit notes, and on the discount date when the supplier offers an early-payment discount. The output is a proposal to review and a SEPA credit transfer file for the bank.
+- [ ] Release 0.7.0 (v0.8): version bump and changelog
+- [ ] Schema: optional cash discount (percent, days); a warning when the discount period ends after the due date
+- [ ] Regex baseline reads payment terms (`2 % 10 days, net 30`, `2 % 8 pv, 14 pv netto`); the Claude prompt asks for them
+- [ ] Synthetic invoices print payment terms; `generate --payment-terms`
+- [ ] Payment proposal: pay on the discount date while it is open, otherwise on the due date; overdue invoices on the run date; later ones deferred; no due date is held
+- [ ] Proposal safety: credit notes netted against the same supplier, invalid or unregistered IBANs held, invoices in a payment ledger not paid twice
+- [ ] SEPA credit transfer file (pain.001.001.03) with structured creditor references
+- [ ] `invoice-agent pay`: proposal CSV and pain.001 XML from extraction records
+- [ ] `invoice-agent eval-pay`: proposal from PDFs against the proposal from ground truth, with seeded payment hazards
+- [ ] CI gate and a Docker smoke test
+- [ ] README payment section with measured numbers and changelog
