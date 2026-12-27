@@ -348,3 +348,54 @@ def test_goods_receipts_need_purchase_orders_and_a_readable_file(tmp_path, capsy
     args = ["extract", str(tmp_path / "in"), "--purchase-orders", str(orders)]
     assert main([*args, "--goods-receipts", str(grn)]) == 2
     assert "goods receipts are missing column(s): description" in capsys.readouterr().err
+
+
+def test_pay_writes_a_proposal_and_a_bank_file_and_never_pays_twice(tmp_path, capsys):
+    import xml.etree.ElementTree as ET
+    from datetime import timedelta
+
+    from invoice_agent.sepa import NAMESPACE
+
+    items = generate(tmp_path / "in", 6)
+    assert main(["extract", str(tmp_path / "in"), "--out", str(tmp_path / "out")]) == 0
+    latest_due = max(it.invoice.due_date for it in items)
+    run = (latest_due - timedelta(days=3)).isoformat()  # every invoice is due or overdue
+    args = ["pay", str(tmp_path / "out"), "--out", str(tmp_path / "pay"), "--run-date", run]
+    bank = ["--debtor-name", "Kide Logistics Ltd", "--debtor-iban", "FI2112345600000785"]
+    ledger = ["--payment-ledger", str(tmp_path / "paid.jsonl")]
+    capsys.readouterr()
+
+    assert main(args) == 0  # dry run: proposal only
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["pay"] == 6 and "bank_file" not in summary
+    assert not (tmp_path / "pay" / "pain001.xml").exists()
+
+    assert main(args + bank + ledger) == 0
+    summary = json.loads(capsys.readouterr().out)
+    doc = ET.parse(summary["bank_file"]).getroot()
+    ns = {"p": NAMESPACE}
+    assert doc.findtext(".//p:GrpHdr/p:NbOfTxs", namespaces=ns) == "6"
+    assert doc.findtext(".//p:GrpHdr/p:CtrlSum", namespaces=ns) == summary["total"]
+    rows = (tmp_path / "pay" / "payment_proposal.csv").read_text(encoding="utf-8").splitlines()
+    assert len(rows) == 7
+
+    assert main(args + bank + ledger) == 0  # the same records again: all held
+    again = json.loads(capsys.readouterr().out)
+    assert (again["pay"], again["hold"]) == (0, 6)
+
+
+def test_pay_rejects_a_bad_debtor_iban_and_skips_review(tmp_path, capsys):
+    generate(tmp_path / "in", 1)
+    main(["extract", str(tmp_path / "in"), "--out", str(tmp_path / "out")])
+    record_path = next((tmp_path / "out").glob("inv-*.json"))
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record["needs_review"] = True
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+    capsys.readouterr()
+    bad = ["pay", str(tmp_path / "out"), "--debtor-iban", "FI0012345600000785"]
+    assert main(bad) == 2
+    assert "debtor IBAN" in capsys.readouterr().err
+    assert main(["pay", str(tmp_path / "out"), "--out", str(tmp_path / "pay")]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["skipped"] == 1
+    assert "needs review" in captured.err

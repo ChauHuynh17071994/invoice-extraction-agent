@@ -5,6 +5,7 @@
     invoice-agent extract invoices/ --extractor claude    # needs ANTHROPIC_API_KEY
     invoice-agent export-csv out/ --csv-out erp/          # IFS-style header + item CSV
     invoice-agent eval-po                                 # measure the purchase order match
+    invoice-agent pay out/ --debtor-iban FI21...          # payment proposal + SEPA pain.001
 
 ``.txt`` files are accepted too (already-extracted invoice text).
 """
@@ -339,6 +340,59 @@ def _cmd_export_csv(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_pay(args: argparse.Namespace) -> int:
+    from datetime import date, datetime
+
+    from .payments import PaymentLedger, build_proposal
+    from .schema import Invoice
+    from .sepa import Debtor, build_pain001
+
+    target = Path(args.path)
+    if not target.exists():
+        print(f"error: {target} does not exist", file=sys.stderr)
+        return 2
+    try:
+        run_date = date.fromisoformat(args.run_date) if args.run_date else date.today()
+        debtor = (
+            Debtor(args.debtor_name, args.debtor_iban, args.debtor_bic)
+            if args.debtor_iban
+            else None
+        )
+        register = SupplierRegister.load(args.suppliers) if args.suppliers else None
+    except (ValueError, OSError, RegisterError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    documents, skipped = [], []
+    for record in load_records(target):
+        source = record.get("source", "?")
+        if "invoice" not in record or not record.get("ok", False):
+            skipped.append(f"{source} (not a valid extraction)")
+        elif record.get("needs_review") and not args.include_review:
+            skipped.append(f"{source} (needs review)")
+        else:
+            documents.append((source, Invoice.model_validate(record["invoice"])))
+    ledger = PaymentLedger(args.payment_ledger) if args.payment_ledger else None
+    proposal = build_proposal(documents, run_date, args.horizon_days, register, ledger)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "payment_proposal.csv").write_text(proposal.to_csv(), encoding="utf-8")
+    summary = proposal.summary() | {"skipped": len(skipped)}
+    if debtor and proposal.to_pay:
+        created = datetime.now().replace(microsecond=0)
+        message_id = args.message_id or f"PAY-{run_date:%Y%m%d}-{created:%H%M%S}"
+        xml = build_pain001(proposal, debtor, message_id, created)
+        (out / "pain001.xml").write_bytes(xml)
+        summary["bank_file"] = str(out / "pain001.xml")
+        if ledger is not None:  # only once the bank file exists
+            for line in proposal.to_pay:
+                ledger.record(line)
+            ledger.save()
+    for reason in skipped:
+        print(f"skipped {reason}", file=sys.stderr)
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="invoice-agent",
@@ -481,6 +535,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="also export invoices flagged for human review",
     )
     exp.set_defaults(func=_cmd_export_csv)
+
+    pay = sub.add_parser(
+        "pay", help="payment proposal and SEPA pain.001 file from approved extraction records"
+    )
+    pay.add_argument("path", help="folder of extraction JSON records (from extract --out)")
+    pay.add_argument("--out", default="payments", help="folder for the proposal and bank file")
+    pay.add_argument("--run-date", help="YYYY-MM-DD of the payment run (default today)")
+    pay.add_argument(
+        "--horizon-days", type=int, default=7, help="pay what falls due before the next run"
+    )
+    pay.add_argument("--debtor-name", default="Buyer", help="paying company name")
+    pay.add_argument(
+        "--debtor-iban", help="account to debit; without it only the proposal CSV is written"
+    )
+    pay.add_argument("--debtor-bic")
+    pay.add_argument("--message-id", help="pain.001 MsgId (default PAY-<date>-<time>)")
+    pay.add_argument(
+        "--suppliers", metavar="CSV", help="supplier register: pay only to accounts on file"
+    )
+    pay.add_argument(
+        "--payment-ledger",
+        metavar="JSONL",
+        help="invoices paid by earlier runs are held; this run's payments are appended",
+    )
+    pay.add_argument(
+        "--include-review", action="store_true", help="also pay invoices flagged for review"
+    )
+    pay.set_defaults(func=_cmd_pay)
 
     gen = sub.add_parser("generate", help="write fictional invoice PDFs with ground truth")
     gen.add_argument("out", help="output folder")
