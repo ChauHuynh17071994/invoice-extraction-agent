@@ -70,3 +70,12 @@ def test_tool_schema_and_prompt_cover_the_po_number():
 
     assert "po_number" in tool_definition()["input_schema"]["properties"]
     assert "po_number" in SYSTEM_PROMPT
+
+
+def test_tool_schema_and_prompt_cover_the_cash_discount():
+    from invoice_agent.claude_extractor import SYSTEM_PROMPT
+
+    schema = tool_definition()["input_schema"]
+    assert "cash_discount" in schema["properties"]
+    assert "CashDiscount" in schema["$defs"]
+    assert "cash_discount" in SYSTEM_PROMPT

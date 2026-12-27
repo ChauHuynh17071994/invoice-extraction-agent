@@ -166,3 +166,44 @@ def test_baseline_has_no_po_number_when_none_is_printed():
     assert RegexExtractor().extract(FINNISH_TEXT).po_number is None
     text = FINNISH_TEXT.replace("Viitenumero: 1234 5612", "Viitenumero: 1234 5612\nPO number: -")
     assert RegexExtractor().extract(text).po_number is None
+
+
+@pytest.mark.parametrize(
+    ("terms", "expected"),
+    [
+        ("2 % 10 days, net 30 days", (Decimal("2"), 10)),
+        ("2 % 8 pv, 14 pv netto", (Decimal("2"), 8)),
+        ("1,5 % 7 pv, 21 pv netto", (Decimal("1.5"), 7)),
+        ("2/10 net 30", (Decimal("2"), 10)),
+        ("14 days net", None),
+        ("14 pv netto", None),
+    ],
+)
+def test_parse_cash_discount(terms, expected):
+    from invoice_agent.extractors import parse_cash_discount
+
+    found = parse_cash_discount(terms)
+    assert (found and (found["percent"], found["days"])) == expected
+
+
+def test_baseline_reads_the_discount_from_the_terms_line():
+    from invoice_agent.synth import make_invoice
+
+    base = make_invoice(3).invoice
+    text = (
+        "INVOICE\nPohjola Tools Oy\nTeollisuustie 4\nVAT ID: FI12345678\n"
+        "Invoice number: INV-1\nInvoice date: 2026-03-01\nDue date: 2026-03-31\n"
+        "Payment terms: 2 % 10 days, net 30 days\n"
+        "Torque wrench    1    45.50    25.5    45.50\n"
+        "Subtotal 45.50\nVAT 11.60\nTotal EUR 57.10\n"
+    )
+    inv = RegexExtractor().extract(text)
+    assert inv.cash_discount is not None
+    assert (inv.cash_discount.percent, inv.cash_discount.days) == (Decimal("2"), 10)
+    assert base.cash_discount is None
+    assert (
+        RegexExtractor()
+        .extract(text.replace("2 % 10 days, net 30 days", "30 days net"))
+        .cash_discount
+        is None
+    )

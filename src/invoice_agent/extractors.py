@@ -88,6 +88,27 @@ PO_LABELS = (
 """Labels for the buyer's purchase order number (English and Finnish)."""
 
 
+TERMS_LABELS = (r"Payment terms", r"Terms of payment", r"Terms", r"Maksuehto", r"Maksuehdot")
+"""Labels of the payment terms line (English and Finnish)."""
+_DISCOUNT = re.compile(
+    r"(?P<pct>\d{1,2}(?:[.,]\d{1,2})?)\s*%\s*(?P<days>\d{1,2})\s*(?:days?|pv|d)\b"
+    r"|\b(?P<pct2>\d{1,2}(?:\.\d{1,2})?)/(?P<days2>\d{1,2})\s*,?\s*net\b",
+    re.IGNORECASE,
+)
+
+
+def parse_cash_discount(terms: str) -> dict[str, Any] | None:
+    """``2 % 10 days, net 30`` / ``2 % 8 pv, 14 pv netto`` / ``2/10 net 30`` -> percent, days.
+
+    Terms without a discount (``14 days net``) give ``None``.
+    """
+    m = _DISCOUNT.search(terms)
+    if not m:
+        return None
+    pct, days = (m["pct"], m["days"]) if m["pct"] else (m["pct2"], m["days2"])
+    return {"percent": Decimal(pct.replace(",", ".")), "days": int(days)}
+
+
 class RegexExtractor:
     """Rule-based baseline for invoices whose text came from layout-mode extraction."""
 
@@ -136,6 +157,9 @@ class RegexExtractor:
         po = _field(text, *PO_LABELS)
         if po and po != "-":
             data["po_number"] = po
+        terms = _field(text, *TERMS_LABELS)
+        if terms and (discount := parse_cash_discount(terms)):
+            data["cash_discount"] = discount
         iban = _field(text, "IBAN")
         if iban:
             data["iban"] = iban
