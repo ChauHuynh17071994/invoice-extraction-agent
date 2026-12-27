@@ -55,6 +55,9 @@ jobs:
       - name: Three-way match gate (purchase orders plus goods receipts)
         # 242 of 242 deviations flagged, 0 of 175 acceptable invoices flagged (measured 2026-12-23).
         run: invoice-agent eval-po --goods-receipts --out reports/three-way --min-detection 1.0 --max-false-alarms 0
+      - name: Payment proposal gate (from PDF against the ground truth, with payment hazards)
+        # 68 of 91 runs match the truth, 23 wait in review, 0 wrong payments (measured 2026-12-27).
+        run: invoice-agent eval-pay --out reports --max-wrong 0 --min-agreement 0.74
       - name: Publish eval table
         if: always()
         run: cat reports/*.md reports/three-way/*.md >> "$GITHUB_STEP_SUMMARY"
@@ -109,6 +112,17 @@ jobs:
             sed -i "2,\$d" /data/grn.csv &&
             invoice-agent extract /data/in --out /data/out2 --purchase-orders /data/po.csv --goods-receipts /data/grn.csv &&
             grep -q "\"needs_review\": 3" /data/out2/_summary.json'
+      - name: Payment run inside the image (bank file written, a second run pays nothing twice)
+        run: |
+          docker run --rm "$IMAGE" sh -c '
+            invoice-agent generate /data/in --count 3 --payment-terms &&
+            invoice-agent extract /data/in --out /data/out &&
+            invoice-agent pay /data/out --out /data/pay --run-date 2026-12-31 \
+              --debtor-name "Kide Logistics Ltd" --debtor-iban FI2112345600000785 \
+              --payment-ledger /data/paid.jsonl &&
+            grep -q "<NbOfTxs>3</NbOfTxs>" /data/pay/pain001.xml &&
+            invoice-agent pay /data/out --out /data/pay2 --run-date 2026-12-31 \
+              --payment-ledger /data/paid.jsonl | grep -q "\"hold\": 3"'
       - name: API answers /health and POST /extract
         run: |
           docker run -d --name api -p 8000:8000 "$IMAGE"

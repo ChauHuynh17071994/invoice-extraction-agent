@@ -127,5 +127,5 @@ Approved invoices still have to be paid: on time, once, to the account on file, 
 - [x] SEPA credit transfer file (pain.001.001.03) with structured creditor references
 - [x] `invoice-agent pay`: proposal CSV and pain.001 XML from extraction records
 - [x] `invoice-agent eval-pay`: proposal from PDFs against the proposal from ground truth, with seeded payment hazards
-- [ ] CI gate and a Docker smoke test
+- [x] CI gate and a Docker smoke test
 - [ ] README payment section with measured numbers and changelog
