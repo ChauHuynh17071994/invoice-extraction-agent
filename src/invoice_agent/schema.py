@@ -54,6 +54,16 @@ class LineItem(_Model):
     """Net line amount (quantity x unit price) as printed on the invoice."""
 
 
+class CashDiscount(_Model):
+    """Early-payment discount (kassa-alennus / käteisalennus): ``percent`` off if paid
+    within ``days`` of the issue date, e.g. ``2 % 10 days, net 30``."""
+
+    percent: Decimal = Field(gt=0, le=10)
+    """Percent of the amount payable, e.g. ``2``; more than 10 % is not a payment term."""
+    days: int = Field(gt=0, le=90)
+    """Days from the issue date during which the discount applies."""
+
+
 class Invoice(_Model):
     document_type: Literal["invoice", "credit_note"] = "invoice"
     """``credit_note`` (hyvityslasku) when the document gives money back."""
@@ -71,6 +81,8 @@ class Invoice(_Model):
     """Amount payable including VAT."""
     payment_reference: str | None = None
     iban: str | None = None
+    cash_discount: CashDiscount | None = None
+    """Early-payment discount from the payment terms, when the invoice offers one."""
     po_number: str | None = None
     """The buyer's purchase order number as printed (PO, tilausnumero), for matching."""
 

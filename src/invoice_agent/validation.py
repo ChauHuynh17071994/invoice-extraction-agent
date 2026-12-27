@@ -14,6 +14,7 @@ Checks:
 - signs: an invoice total is not negative, a credit note total is not positive
 - dates: due date not before issue date, issue date not in the future, and not
   absurdly old
+- payment terms: the cash discount period ends on or before the due date (warning)
 - identifiers: IBAN mod-97 checksum, Finnish VAT ids (``FI`` + Y-tunnus) and
   numeric/RF payment references. A misread digit in one of these is the most
   expensive extraction error (money goes to the wrong account or the payment
@@ -110,6 +111,23 @@ def validate_invoice(
             Issue(
                 "due_date",
                 f"due date {invoice.due_date} is before issue date {invoice.issue_date}",
+            )
+        )
+    discount = invoice.cash_discount
+    due = invoice.due_date
+    if (
+        discount
+        and due
+        and due >= invoice.issue_date
+        and (due - invoice.issue_date).days < discount.days
+    ):
+        # A misread term (14 read as 41) would delay the payment past its due date.
+        issues.append(
+            Issue(
+                "cash_discount.days",
+                f"discount period of {discount.days} days ends after the due date "
+                f"{invoice.due_date}",
+                severity="warning",
             )
         )
     if invoice.issue_date > today:

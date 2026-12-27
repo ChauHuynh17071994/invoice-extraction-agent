@@ -136,3 +136,16 @@ def test_sign_must_match_the_document_type():
     assert {i.field for i in validate_invoice(as_invoice, today=TODAY)} == {"vat_total", "total"}
     as_credit = _changed(document_type="credit_note")
     assert {i.field for i in validate_invoice(as_credit, today=TODAY)} == {"vat_total", "total"}
+
+
+def test_discount_period_after_the_due_date_is_a_warning():
+    from invoice_agent.schema import CashDiscount
+
+    inv = make_invoice(5).invoice
+    days = (inv.due_date - inv.issue_date).days
+    ok = inv.model_copy(update={"cash_discount": CashDiscount(percent=Decimal(2), days=days)})
+    assert validate_invoice(ok, today=TODAY) == []
+    late = inv.model_copy(update={"cash_discount": CashDiscount(percent=Decimal(2), days=days + 1)})
+    issues = validate_invoice(late, today=TODAY)
+    assert [(i.field, i.severity) for i in issues] == [("cash_discount.days", "warning")]
+    assert errors(issues) == []

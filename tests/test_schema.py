@@ -71,3 +71,19 @@ def test_po_number_is_optional_and_whitespace_is_collapsed():
     inv = Invoice.model_validate({**VALID, "po_number": "  PO  4500012345 "})
     assert inv.po_number == "PO 4500012345"
     assert Invoice.model_validate({**VALID, "po_number": "   "}).po_number is None
+
+
+def test_cash_discount_is_optional_and_bounded():
+    from invoice_agent.schema import CashDiscount
+
+    assert Invoice.model_validate(VALID).cash_discount is None
+    inv = Invoice.model_validate(VALID | {"cash_discount": {"percent": "2", "days": 10}})
+    assert inv.cash_discount == CashDiscount(percent=Decimal("2"), days=10)
+    assert inv.to_json_dict()["cash_discount"] == {"percent": "2", "days": 10}
+    for bad in (
+        {"percent": "0", "days": 10},
+        {"percent": "25", "days": 10},
+        {"percent": "2", "days": 0},
+    ):
+        with pytest.raises(ValidationError):
+            Invoice.model_validate(VALID | {"cash_discount": bad})
