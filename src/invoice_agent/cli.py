@@ -6,6 +6,7 @@
     invoice-agent export-csv out/ --csv-out erp/          # IFS-style header + item CSV
     invoice-agent eval-po                                 # measure the purchase order match
     invoice-agent pay out/ --debtor-iban FI21...          # payment proposal + SEPA pain.001
+    invoice-agent eval-pay                                # measure the payment proposal
 
 ``.txt`` files are accepted too (already-extracted invoice text).
 """
@@ -246,6 +247,27 @@ def _cmd_eval_po(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+def _cmd_eval_pay(args: argparse.Namespace) -> int:
+    from .evaluate_pay import run_pay_eval, to_markdown, write_report
+    from .evaluate_review import held_out
+
+    report = run_pay_eval(held_out(args.held_out) if args.held_out else None)
+    json_path, md_path = write_report(report, args.out)
+    print(to_markdown(report))
+    print(f"reports: {json_path}, {md_path}", file=sys.stderr)
+    failures = []
+    if args.max_wrong is not None and report["wrong"] > args.max_wrong:
+        failures.append(f"{report['wrong']} wrong payments > {args.max_wrong}")
+    if args.min_agreement is not None and report["agreement"] < args.min_agreement:
+        failures.append(f"agreement {report['agreement']:.3f} < {args.min_agreement}")
+    hazard_wrong = sum(row["wrong"] for row in report["hazards"].values())
+    if args.max_wrong is not None and hazard_wrong > args.max_wrong:
+        failures.append(f"{hazard_wrong} wrong payments in the hazards > {args.max_wrong}")
+    for failure in failures:
+        print(f"GATE FAILED: {failure}", file=sys.stderr)
+    return 1 if failures else 0
+
+
 def _cmd_review(args: argparse.Namespace) -> int:
     from .decisions import ReviewDesk, ReviewError
 
@@ -476,6 +498,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-false-alarms", type=float, help="gate: share of acceptable invoices flagged"
     )
     po.set_defaults(func=_cmd_eval_po)
+
+    epay = sub.add_parser(
+        "eval-pay", help="payment proposal from PDFs against the ground truth, with hazards"
+    )
+    epay.add_argument("--out", default="reports", help="folder for JSON + markdown reports")
+    epay.add_argument(
+        "--held-out", type=int, metavar="N", help="use N invoices outside the eval set instead"
+    )
+    epay.add_argument("--max-wrong", type=int, help="gate: payments that differ from the truth")
+    epay.add_argument(
+        "--min-agreement", type=float, help="gate: share of runs that match the truth"
+    )
+    epay.set_defaults(func=_cmd_eval_pay)
 
     desk = sub.add_parser("review", help="list, approve or reject invoices in the review queue")
     actions = desk.add_subparsers(dest="action", required=True)
