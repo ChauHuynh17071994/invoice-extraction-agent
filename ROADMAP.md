@@ -123,7 +123,7 @@ Approved invoices still have to be paid: on time, once, to the account on file, 
 - [x] Regex baseline reads payment terms (`2 % 10 days, net 30`, `2 % 8 pv, 14 pv netto`); the Claude prompt asks for them
 - [x] Synthetic invoices print payment terms; `generate --payment-terms`
 - [x] Payment proposal: pay on the discount date while it is open, otherwise on the due date; overdue invoices on the run date; later ones deferred; no due date is held
-- [ ] Proposal safety: credit notes netted against the same supplier, invalid or unregistered IBANs held, invoices in a payment ledger not paid twice
+- [x] Proposal safety: credit notes netted against the same supplier, invalid or unregistered IBANs held, invoices in a payment ledger not paid twice
 - [ ] SEPA credit transfer file (pain.001.001.03) with structured creditor references
 - [ ] `invoice-agent pay`: proposal CSV and pain.001 XML from extraction records
 - [ ] `invoice-agent eval-pay`: proposal from PDFs against the proposal from ground truth, with seeded payment hazards

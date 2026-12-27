@@ -10,7 +10,12 @@ needs a proposal a person can check before the bank file is sent:
 - an invoice whose payment date falls after the run's horizon is **deferred** to
   a later run
 - an invoice that cannot be paid safely is **held** with a reason (no due date,
-  a currency SEPA does not carry)
+  a currency SEPA does not carry, a missing or invalid IBAN, an IBAN that is not
+  on file in the supplier register, a duplicate in the same batch, already paid
+  according to the payment ledger)
+- credit notes are netted against the same supplier's invoices in the run: all of
+  them are paid together on the earliest payment date, and if the credit is larger
+  than what is owed the supplier is held for a person to settle
 
 The discount is computed on the amount payable including VAT and rounded half up
 to the cent, the usual Finnish practice for käteisalennus; adjust ``discount_amount``
@@ -21,13 +26,18 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 from typing import Literal
 
+from .duplicates import Key, invoice_key
+from .finnish import is_valid_iban
 from .schema import Invoice
+from .suppliers import SupplierRegister, normalise_iban
 
 Decision = Literal["pay", "defer", "hold"]
 CENT = Decimal("0.01")
@@ -168,12 +178,146 @@ class Proposal:
         return buf.getvalue()
 
 
+class PaymentLedger:
+    """JSONL file of invoices already sent to the bank, so a resent invoice is not paid twice.
+
+    One row per paid document: supplier key, normalised invoice number, source and
+    payment date. ``record`` keeps new rows in memory; ``save`` appends them once the
+    bank file has been written.
+    """
+
+    def __init__(self, path: str | Path | None = None) -> None:
+        self.path = Path(path) if path else None
+        self._paid: dict[Key, dict[str, str]] = {}
+        self._new: list[dict[str, str]] = []
+        if self.path and self.path.exists():
+            for text in self.path.read_text(encoding="utf-8").splitlines():
+                if text.strip():
+                    row = json.loads(text)
+                    self._paid[(row["supplier"], row["invoice_number"])] = row
+
+    def paid(self, invoice: Invoice) -> dict[str, str] | None:
+        return self._paid.get(invoice_key(invoice))
+
+    def record(self, line: ProposalLine) -> None:
+        supplier, number = invoice_key(line.invoice)
+        row = {
+            "supplier": supplier,
+            "invoice_number": number,
+            "source": line.source,
+            "pay_date": line.pay_date.isoformat() if line.pay_date else "",
+            "amount": f"{line.amount:.2f}",
+        }
+        self._paid[(supplier, number)] = row
+        self._new.append(row)
+
+    def save(self) -> None:
+        if self.path is None or not self._new:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as fh:
+            for row in self._new:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        self._new.clear()
+
+
+_OPEN_CREDIT = "credit note not offset yet"
+
+
+def _hold(line: ProposalLine, reason: str) -> ProposalLine:
+    return ProposalLine(line.source, line.invoice, "hold", reason)
+
+
+def _account_problem(invoice: Invoice, register: SupplierRegister | None) -> str | None:
+    if not invoice.iban:
+        return "no IBAN on the invoice"
+    if not is_valid_iban(invoice.iban):
+        return f"IBAN {invoice.iban} is not valid"
+    if register is None:
+        return None
+    supplier = register.find(invoice.supplier.vat_id, invoice.supplier.name)
+    if supplier is None:
+        return "supplier not in the register"
+    if normalise_iban(invoice.iban) not in supplier.ibans:
+        return f"IBAN {invoice.iban} is not on file for {supplier.supplier_id}"
+    return None
+
+
+def _net_credit_notes(lines: list[ProposalLine]) -> list[ProposalLine]:
+    """Pay each supplier's credit notes together with its invoices, or hold them all."""
+    groups: dict[tuple[str, str], list[int]] = {}
+    for i, line in enumerate(lines):
+        is_open_credit = line.reason == _OPEN_CREDIT
+        if line.decision == "pay" or is_open_credit:
+            key = (invoice_key(line.invoice)[0], line.invoice.currency)
+            groups.setdefault(key, []).append(i)
+    out = list(lines)
+    for indexes in groups.values():
+        credits = [i for i in indexes if lines[i].reason == _OPEN_CREDIT]
+        paying = [i for i in indexes if lines[i].decision == "pay"]
+        if not credits:
+            continue
+        if not paying:
+            for i in credits:
+                out[i] = ProposalLine(
+                    lines[i].source, lines[i].invoice, "defer", "no invoice to offset in this run"
+                )
+            continue
+        net = sum((lines[i].amount for i in paying), Decimal(0)) + sum(
+            (lines[i].invoice.total for i in credits), Decimal(0)
+        )
+        if net <= 0:
+            for i in paying + credits:
+                out[i] = _hold(lines[i], f"credit notes exceed the invoices (net {net:.2f})")
+            continue
+        first = min(lines[i].pay_date for i in paying)
+        numbers = ", ".join(lines[i].invoice.invoice_number for i in paying)
+        for i in paying:
+            line = lines[i]
+            out[i] = ProposalLine(
+                line.source,
+                line.invoice,
+                "pay",
+                f"{line.reason}; paid with credit notes",
+                first,
+                line.discount,
+            )
+        for i in credits:
+            out[i] = ProposalLine(
+                lines[i].source, lines[i].invoice, "pay", f"offsets {numbers}", first
+            )
+    return out
+
+
 def build_proposal(
     documents: Iterable[tuple[str, Invoice]],
     run_date: date,
     horizon_days: int = DEFAULT_HORIZON_DAYS,
+    register: SupplierRegister | None = None,
+    ledger: PaymentLedger | None = None,
 ) -> Proposal:
-    """A proposal for ``(source, invoice)`` pairs that are already approved."""
-    lines = [plan_invoice(inv, run_date, horizon_days, source) for source, inv in documents]
+    """A proposal for ``(source, invoice)`` pairs that are already approved.
+
+    With ``register`` every payment must go to an account on file; with ``ledger``
+    invoices paid by an earlier run are held instead of paid again.
+    """
+    lines: list[ProposalLine] = []
+    seen: dict[Key, str] = {}
+    for source, inv in documents:
+        if inv.document_type == "credit_note":
+            line = ProposalLine(source, inv, "hold", _OPEN_CREDIT)  # decided when netting
+        else:
+            line = plan_invoice(inv, run_date, horizon_days, source)
+        key = invoice_key(inv)
+        paid = ledger.paid(inv) if ledger else None
+        if paid:
+            line = _hold(line, f"already paid on {paid['pay_date']} ({paid['source']})")
+        elif key in seen:
+            line = _hold(line, f"duplicate of {seen[key]}")
+        elif line.decision != "hold" and (problem := _account_problem(inv, register)):
+            line = _hold(line, problem)
+        seen.setdefault(key, source)
+        lines.append(line)
+    lines = _net_credit_notes(lines)
     lines.sort(key=lambda line: (line.pay_date or date.max, line.invoice.supplier.name))
     return Proposal(run_date, lines)

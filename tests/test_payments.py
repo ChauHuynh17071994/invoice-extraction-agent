@@ -97,3 +97,89 @@ def test_proposal_totals_sorting_and_csv():
     assert rows[0].startswith("source;supplier;invoice_no")
     assert rows[1].split(";")[4:6] == ["pay", (ISSUE + timedelta(days=10)).isoformat()]
     assert len(rows) == 4
+
+
+RUN = ISSUE + timedelta(days=28)  # invoices with net 30 are due within the week
+
+
+def _credit(inv, amount):
+    from invoice_agent.synth import make_credit_note
+
+    cn = make_credit_note(5).invoice
+    return cn.model_copy(
+        update={
+            "supplier": inv.supplier,
+            "issue_date": ISSUE,
+            "total": -Decimal(amount),
+            "iban": None,
+        }
+    )
+
+
+def test_credit_note_is_netted_on_the_earliest_payment_date():
+    from invoice_agent.payments import build_proposal
+
+    a = _inv(5, net=30)
+    b = a.model_copy(update={"invoice_number": "INV-B", "due_date": ISSUE + timedelta(days=32)})
+    cn = _credit(a, "10.00")
+    proposal = build_proposal([("a", a), ("b", b), ("cn", cn)], RUN)
+    paid = {line.source: line for line in proposal.to_pay}
+    assert set(paid) == {"a", "b", "cn"}
+    assert {line.pay_date for line in paid.values()} == {a.due_date}
+    assert paid["cn"].amount == Decimal("-10.00")
+    assert paid["cn"].reason == f"offsets {a.invoice_number}, INV-B"
+    assert proposal.total == a.total + b.total - 10
+
+
+def test_credit_larger_than_the_invoices_holds_the_supplier_and_lone_credit_waits():
+    from invoice_agent.payments import build_proposal
+
+    a = _inv(5, net=30)
+    proposal = build_proposal([("a", a), ("cn", _credit(a, a.total + 1))], RUN)
+    assert {line.decision for line in proposal.lines} == {"hold"}
+    assert "credit notes exceed the invoices (net -1.00)" in proposal.lines[0].reason
+    alone = build_proposal([("cn", _credit(a, "5.00"))], RUN)
+    assert alone.lines[0].decision == "defer"
+    assert alone.total == 0
+
+
+def test_bad_or_unregistered_accounts_are_held():
+    from invoice_agent.payments import build_proposal
+    from invoice_agent.suppliers import Supplier, SupplierRegister, normalise_iban
+
+    a = _inv(5, net=30)
+    for iban, reason in ((None, "no IBAN"), ("FI0012345600000785", "is not valid")):
+        line = build_proposal([("a", a.model_copy(update={"iban": iban}))], RUN).lines[0]
+        assert line.decision == "hold" and reason in line.reason
+    known = Supplier(
+        "S-1001", a.supplier.name, a.supplier.vat_id, frozenset({normalise_iban(a.iban)})
+    )
+    other = Supplier(
+        "S-1001", a.supplier.name, a.supplier.vat_id, frozenset({"FI2112345600000785"})
+    )
+    assert (
+        build_proposal([("a", a)], RUN, register=SupplierRegister([known])).lines[0].decision
+        == "pay"
+    )
+    held = build_proposal([("a", a)], RUN, register=SupplierRegister([other])).lines[0]
+    assert held.reason == f"IBAN {a.iban} is not on file for S-1001"
+    missing = build_proposal([("a", a)], RUN, register=SupplierRegister([])).lines[0]
+    assert missing.reason == "supplier not in the register"
+
+
+def test_duplicates_and_ledger_prevent_paying_twice(tmp_path):
+    from invoice_agent.payments import PaymentLedger, build_proposal
+
+    a = _inv(5, net=30)
+    resent = a.model_copy(update={"invoice_number": a.invoice_number.lower()})
+    first = build_proposal([("a.pdf", a), ("again.pdf", resent)], RUN)
+    assert [line.decision for line in first.lines] == ["pay", "hold"]
+    assert first.lines[1].reason == "duplicate of a.pdf"
+
+    ledger = PaymentLedger(tmp_path / "paid.jsonl")
+    for line in first.to_pay:
+        ledger.record(line)
+    ledger.save()
+    later = build_proposal([("a2.pdf", a)], RUN, ledger=PaymentLedger(tmp_path / "paid.jsonl"))
+    assert later.lines[0].decision == "hold"
+    assert later.lines[0].reason == f"already paid on {a.due_date} (a.pdf)"
