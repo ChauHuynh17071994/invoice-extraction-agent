@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Payment proposal with SEPA credit transfers (roadmap v0.9).
+
+### Added
+- `Invoice.cash_discount` (percent, days): the regex baseline reads `2 % 10 days, net 30`, `2 % 8 pv, 14 pv netto` and `2/10 net 30`, and the Claude prompt asks for it; a discount period that ends after the due date is a warning.
+- `generate --payment-terms`: three fictional suppliers offer a discount on 14- and 30-day invoices.
+- `invoice_agent.payments`: payment proposal (discount date, due date, overdue, defer, hold), credit notes netted per supplier, IBAN and supplier register checks, and a `PaymentLedger` against paying an invoice twice.
+- `invoice_agent.sepa`: pain.001.001.03 bank file with structured creditor references.
+- `invoice-agent pay`: proposal CSV, and with `--debtor-iban` the bank file; the ledger is written only after the bank file.
+- `invoice-agent eval-pay`: proposal from PDFs against the proposal from ground truth, with payment hazards. Measured: 68 of 91 runs match the truth on the eval set (402 of 586 on 200 held-out invoices), 0 wrong payments, the rest in review; CI gate and a Docker smoke test.
+
 ## 0.7.0 — 2026-12-27
 
 Three-way match with goods receipts (roadmap v0.8).

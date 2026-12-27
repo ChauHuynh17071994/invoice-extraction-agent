@@ -128,4 +128,4 @@ Approved invoices still have to be paid: on time, once, to the account on file, 
 - [x] `invoice-agent pay`: proposal CSV and pain.001 XML from extraction records
 - [x] `invoice-agent eval-pay`: proposal from PDFs against the proposal from ground truth, with seeded payment hazards
 - [x] CI gate and a Docker smoke test
-- [ ] README payment section with measured numbers and changelog
+- [x] README payment section with measured numbers and changelog

@@ -8,7 +8,7 @@ Accounts-payable teams still key supplier invoices into the ERP by hand. Every s
 
 ## Status
 
-v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) and v0.4 (safe unattended runs: credit notes, duplicate detection, review workflow) v0.5 (supplier register), v0.6 (purchase order matching), v0.7 (orders billed across invoices) and v0.8 (three-way match with goods receipts) are complete. v0.2 (evaluation) is done except the measured Claude run, which needs an `ANTHROPIC_API_KEY` that CI does not have. See [ROADMAP.md](ROADMAP.md).
+v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) and v0.4 (safe unattended runs: credit notes, duplicate detection, review workflow) v0.5 (supplier register), v0.6 (purchase order matching), v0.7 (orders billed across invoices), v0.8 (three-way match with goods receipts) and v0.9 (payment proposal with SEPA credit transfers) are complete. v0.2 (evaluation) is done except the measured Claude run, which needs an `ANTHROPIC_API_KEY` that CI does not have. See [ROADMAP.md](ROADMAP.md).
 
 ## Features
 
@@ -21,6 +21,7 @@ v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) a
 - **Confidence and review queue**: each field scores 1.0 when its value is found in the PDF text and passes the checks, 0.5 when it cannot be found (possible hallucination) or is missing although the page suggests it is there, 0.2 when a check fails on it. Invoices with any field below 0.7 are appended to a JSONL review queue.
 - **Supplier register**: with `--suppliers suppliers.csv` an invoice from an unknown supplier, a renamed supplier, or one asking to be paid to a bank account that is not on file goes to review, and the ERP export uses the supplier's ERP id.
 - **Purchase order match**: with `--purchase-orders orders.csv` an invoice is matched against its order (two-way match): a price above the agreed one, more units than ordered, a line nobody ordered, another supplier's or an unknown order goes to review. With `--po-ledger` the units billed on exported invoices count too, so the same order billed twice is caught, and with `--goods-receipts` billing for goods that have not arrived is held (three-way match). Measured end to end from PDF: 242 of 242 seeded deviations flagged, no false alarms.
+- **Payment run**: `invoice-agent pay` turns approved records into a payment proposal (pay on the last discount day while an early-payment discount is open, otherwise on the due date; defer what falls due after the run; hold what is unsafe) and a SEPA `pain.001.001.03` bank file. Credit notes are netted against the same supplier, and a payment ledger keeps an invoice from being paid twice. Measured end to end from PDF: 0 wrong payments in 198 payment runs and hazard cases on the eval set (1263 on 200 held-out invoices).
 - **Review workflow**: `invoice-agent review` lists the queue, approves an invoice (with corrections, re-checked before it is accepted) or rejects it, and logs every changed field.
 - **Credit notes**: recognised in English, Finnish and Swedish wording, stored and exported with negative amounts; a document type that disagrees with the wording goes to review.
 - **Untrusted input**: invoice text is passed to Claude as delimited data, CSV cells cannot start a spreadsheet formula, and an unreadable PDF fails alone instead of stopping the folder.
@@ -71,6 +72,8 @@ flowchart LR
     OUT --> D{duplicate?}
     D -->|new| CSV[ERP CSV + ledger]
     D -->|seen before| X[skipped]
+    OUT --> PAY[payment proposal<br/>discount / due / defer / hold]
+    PAY --> XML[SEPA pain.001 + payment ledger]
 ```
 
 ## Quickstart
@@ -183,6 +186,34 @@ Service lines that never get a goods receipt (consulting hours, a subscription) 
 **Not covered:** the receipt says how many units arrived, not whether they were accepted; quality inspection and blocked stock are outside this check.
 
 `extract --out` also writes `_summary.json`: files ok, needing review and failed, and the fields that most often sent invoices to review.
+
+## Payment run
+
+Approved invoices still have to be paid: on time, once, to the account on file, net of credit notes, and on the discount date when the supplier offers an early-payment discount (`2 % 10 days, net 30`, Finnish `2 % 8 pv, 14 pv netto`). The extractors read the discount into `cash_discount` (percent, days); a discount period that ends after the due date is a warning.
+
+```bash
+invoice-agent generate samples/ --count 20 --payment-terms     # some suppliers offer a discount
+invoice-agent extract samples/ --out out/
+# dry run: payments/payment_proposal.csv only
+invoice-agent pay out/ --run-date 2026-12-28
+# bank file and ledger: payments/pain001.xml, paid.jsonl
+invoice-agent pay out/ --run-date 2026-12-28 --horizon-days 7 \
+    --debtor-name "Kide Logistics Ltd" --debtor-iban FI2112345600000785 \
+    --suppliers suppliers.csv --payment-ledger paid.jsonl
+```
+
+Only records that passed validation and are not waiting for review are paid (`--include-review` overrides). Each document gets one decision:
+
+| situation | decision | payment date |
+|---|---|---|
+| early-payment discount still open, last day within the horizon | pay, discount taken off the total | last discount day |
+| discount missed or none, due within the horizon | pay | due date |
+| overdue | pay | run date |
+| discount or due date after the horizon | defer to a later run | |
+| no due date, not EUR, no or invalid IBAN, IBAN not on file in `--suppliers`, same invoice twice in the batch, already in `--payment-ledger` | hold, with the reason | |
+| credit note | paid together with the same supplier's invoices on the earliest date; held with them when the credit is larger than what is owed | |
+
+The discount is computed on the total including VAT and rounded half up to the cent. The bank file has one `PmtInf` per execution date and one transfer per supplier account and date; a single invoice carries its viitenumero or RF reference as a structured creditor reference (`SCOR`), several netted documents list their numbers as text. Texts are reduced to the SEPA Latin character set. The XML follows the pain.001.001.03 element order but is not validated against the XSD here, so run your bank's file check before the first real batch. The ledger is written only after the bank file, so a dry run never marks anything as paid.
 
 ## Docker
 
@@ -322,7 +353,28 @@ In total 242 of 242 deviations flagged on the eval set (1408 of 1408 held out) a
 
 The checks are deterministic, so 100 % here says the rules do what they claim on these deviations, not that every real mismatch is caught (see "not covered" above). 8 of the 30 eval invoices and 72 of the 200 held-out ones use label wording the regex baseline cannot read; they fail extraction and are left out of the rates.
 
-CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 70% (just under the measured baseline). It also fails if the review queue flags less than 83% of the injected errors without a supplier register (94% with one), or flags any correct invoice, and if the purchase order match, two-way or three-way, misses a deviation or flags an acceptable invoice.
+#### Payment proposal
+
+`invoice-agent eval-pay` gives each supplier its payment terms, reads every invoice back from its PDF with the offline pipeline and builds the proposal from what was read and from the ground truth for four payment runs per invoice (two days after issue, the last discount day, three days before due, five days overdue). A run is *same* when decision, date, amount and account all match, *review* when the invoice went to the review queue instead (not paid, nothing wrong), *wrong* otherwise. Measured 2026-12-27:
+
+| payment run | eval set (30): same / review / wrong | held out (200): same / review / wrong |
+|---|---|---|
+| after issue | 22 / 8 / 0 | 128 / 72 / 0 |
+| last discount day | 6 / 1 / 0 | 40 / 16 / 0 |
+| before due | 20 / 7 / 0 | 117 / 48 / 0 |
+| overdue | 20 / 7 / 0 | 117 / 48 / 0 |
+
+| hazard | expected | eval set (30): same / review / wrong | held out (200) |
+|---|---|---|---|
+| same invoice twice in one run | hold | 20 / 7 / 0 | 117 / 48 / 0 |
+| already in the payment ledger | hold | 20 / 7 / 0 | 117 / 48 / 0 |
+| account not in the supplier register | hold | 20 / 7 / 0 | 117 / 48 / 0 |
+| credit note as large as the invoice | hold | 15 / 0 / 0 | 100 / 0 / 0 |
+| partial credit note netted | pay | 11 / 0 / 0 | 82 / 0 / 0 |
+
+68 of 91 runs match the truth on the eval set (402 of 586 held out) and none pays a wrong amount, date or account; the rest wait in the review queue, mostly invoices whose labels the regex baseline cannot read. The discount was taken in 6 of the 7 last-day runs (38 of 56 held out; the others are in review or not in EUR). As with the PO match, the rules are deterministic: zero wrong payments says the proposal does what it claims on these cases, and how many invoices reach it depends on the extractor.
+
+CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 70% (just under the measured baseline). It also fails if the review queue flags less than 83% of the injected errors without a supplier register (94% with one), or flags any correct invoice, and if the purchase order match, two-way or three-way, misses a deviation or flags an acceptable invoice, and if the payment proposal pays anything differently from the truth or matches it in less than 74% of the runs.
 
 ## License
 
