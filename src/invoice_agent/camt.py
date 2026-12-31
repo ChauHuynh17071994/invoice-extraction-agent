@@ -170,3 +170,62 @@ def read_camt053(data: bytes | str) -> list[Statement]:
     if not statements:
         raise ValueError("the document has no statement")
     return statements
+
+
+def _sub(parent: ET.Element, tag: str, text: str | None = None, **attrib: str) -> ET.Element:
+    el = ET.SubElement(parent, tag, attrib)
+    if text is not None:
+        el.text = text
+    return el
+
+
+def _write_party(tx: ET.Element, entry: StatementEntry) -> None:
+    if not (entry.counterparty or entry.iban):
+        return
+    # a debit pays a creditor; a return comes back from the creditor of the original transfer
+    role = "Cdtr" if entry.direction == "debit" or entry.is_return else "Dbtr"
+    parties = _sub(tx, "RltdPties")
+    if entry.counterparty:
+        _sub(_sub(parties, role), "Nm", entry.counterparty)
+    if entry.iban:
+        _sub(_sub(_sub(parties, f"{role}Acct"), "Id"), "IBAN", entry.iban)
+
+
+def write_camt053(statement: Statement, message_id: str, created: str) -> bytes:
+    """A camt.053.001.02 document with one statement, one ``Ntry`` per entry.
+
+    Written for tests and the bank simulator; ``read_camt053`` reads it back.
+    """
+    ET.register_namespace("", NAMESPACE)
+    root = ET.Element(f"{{{NAMESPACE}}}Document")
+    body = _sub(root, "BkToCstmrStmt")
+    head = _sub(body, "GrpHdr")
+    _sub(head, "MsgId", message_id)
+    _sub(head, "CreDtTm", created)
+    stmt = _sub(body, "Stmt")
+    _sub(stmt, "Id", statement.statement_id)
+    _sub(stmt, "CreDtTm", created)
+    _sub(_sub(_sub(stmt, "Acct"), "Id"), "IBAN", statement.iban)
+    for entry in statement.entries:
+        ntry = _sub(stmt, "Ntry")
+        _sub(ntry, "NtryRef", entry.entry_ref)
+        _sub(ntry, "Amt", f"{entry.amount:.2f}", Ccy=entry.currency)
+        _sub(ntry, "CdtDbtInd", "DBIT" if entry.direction == "debit" else "CRDT")
+        _sub(ntry, "Sts", entry.status)
+        if entry.booking_date:
+            _sub(_sub(ntry, "BookgDt"), "Dt", entry.booking_date.isoformat())
+            _sub(_sub(ntry, "ValDt"), "Dt", entry.booking_date.isoformat())
+        kind = (
+            "RETURN" if entry.is_return else "SEPA CT" if entry.direction == "debit" else "CREDIT"
+        )
+        _sub(_sub(_sub(ntry, "BkTxCd"), "Prtry"), "Cd", kind)
+        tx = _sub(_sub(ntry, "NtryDtls"), "TxDtls")
+        _sub(_sub(tx, "Refs"), "EndToEndId", entry.end_to_end or "NOTPROVIDED")
+        _write_party(tx, entry)
+        if entry.reference:
+            ref = _sub(_sub(_sub(tx, "RmtInf"), "Strd"), "CdtrRefInf")
+            _sub(ref, "Ref", entry.reference)
+        if entry.return_reason:
+            _sub(_sub(_sub(tx, "RtrInf"), "Rsn"), "Cd", entry.return_reason)
+    ET.indent(root)
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)

@@ -138,7 +138,7 @@ A bank file sent is not a payment made: a transfer can be returned (closed accou
 - [x] Read a camt.053.001.02 statement: booked entries, debit/credit, EndToEndId, references, return reason codes
 - [x] Reconcile transfers with statement entries: cleared, amount differs, returned, not booked yet, unknown debit
 - [x] Returned payments are released from the payment ledger so the next run pays them again
-- [ ] Bank simulator: a camt.053 statement for a pain.001 file, with seeded returns, short bookings, missing and unknown entries
+- [x] Bank simulator: a camt.053 statement for a pain.001 file, with seeded returns, short bookings, missing and unknown entries
 - [ ] `invoice-agent reconcile`: reconciliation CSV and summary, `--payment-ledger` releases returns
 - [ ] `invoice-agent eval-reconcile`: eval set paid, booked by the simulator with hazards, reconciled and scored
 - [ ] CI gate and a Docker smoke test
