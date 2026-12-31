@@ -447,6 +447,39 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
     return 1 if args.fail_on_open and result.open_items else 0
 
 
+def _cmd_simulate_bank(args: argparse.Namespace) -> int:
+    from decimal import Decimal, InvalidOperation
+
+    from .bank_sim import HAZARDS, ExtraDebit, simulate_statement, statement_xml
+    from .sepa import read_pain001
+
+    try:
+        sent = read_pain001(Path(args.payments).read_bytes())
+        hazards = {}
+        for spec in args.hazard:
+            number, _, hazard = spec.partition("=")
+            if hazard not in HAZARDS or not number.isdigit():
+                raise ValueError(f"--hazard {spec}: use N=" + "|".join(HAZARDS))
+            if not 1 <= int(number) <= len(sent):
+                raise ValueError(f"--hazard {spec}: the file has {len(sent)} transfers")
+            hazards[sent[int(number) - 1].end_to_end] = hazard
+        extra = []
+        for spec in args.extra_debit:
+            amount, _, payee = spec.partition(":")
+            day = min((t.pay_date for t in sent), default=None)
+            extra.append(ExtraDebit(Decimal(amount), day, payee or "Unknown payee"))
+    except (OSError, ValueError, InvalidOperation) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    stmt = simulate_statement(sent, args.account, hazards, extra, args.statement_id)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(statement_xml(stmt))
+    summary = {"transfers": len(sent), "entries": len(stmt.entries), "statement": str(out)}
+    print(json.dumps(summary | {"hazards": len(hazards)}, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="invoice-agent",
@@ -646,6 +679,30 @@ def build_parser() -> argparse.ArgumentParser:
         "--fail-on-open", action="store_true", help="exit 1 when anything is not cleared"
     )
     rec.set_defaults(func=_cmd_reconcile)
+
+    sim = sub.add_parser(
+        "simulate-bank", help="pretend bank: a camt.053 statement for a pain.001 file (testing)"
+    )
+    sim.add_argument("payments", help="pain.001 file")
+    sim.add_argument("--out", default="camt053.xml", help="statement file to write")
+    sim.add_argument("--account", required=True, help="IBAN of the debited account")
+    sim.add_argument("--statement-id", default="SIM-STMT")
+    sim.add_argument(
+        "--hazard",
+        action="append",
+        default=[],
+        metavar="N=KIND",
+        help="what happens to transfer N (1 = first in the file): "
+        "return, short, missing, pending, twice, no-id; repeatable",
+    )
+    sim.add_argument(
+        "--extra-debit",
+        action="append",
+        default=[],
+        metavar="AMOUNT[:PAYEE]",
+        help="a debit nobody sent; repeatable",
+    )
+    sim.set_defaults(func=_cmd_simulate_bank)
 
     gen = sub.add_parser("generate", help="write fictional invoice PDFs with ground truth")
     gen.add_argument("out", help="output folder")

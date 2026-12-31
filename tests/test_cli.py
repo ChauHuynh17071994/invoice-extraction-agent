@@ -449,3 +449,25 @@ def test_reconcile_rejects_files_it_cannot_read(tmp_path, capsys):
     assert main(["reconcile", str(bad), str(bad)]) == 2
     assert "not a pain.001" in capsys.readouterr().err
     assert main(["reconcile", str(tmp_path / "missing.xml"), str(bad)]) == 2
+
+
+def test_simulate_bank_seeds_hazards_by_transfer_number(tmp_path, capsys):
+    _, pain, _ = _paid_run(tmp_path, capsys)
+    camt = tmp_path / "bank" / "camt053.xml"
+    sim = ["simulate-bank", str(pain), "--account", "FI2112345600000785", "--out", str(camt)]
+    assert (
+        main([*sim, "--hazard", "1=missing", "--hazard", "2=short", "--extra-debit", "9.90"]) == 0
+    )
+    assert json.loads(capsys.readouterr().out)["hazards"] == 2
+    assert main(["reconcile", str(pain), str(camt), "--out", str(tmp_path / "rec")]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert (summary["not booked"], summary["amount differs"], summary["unknown debit"]) == (1, 1, 1)
+    assert "released" not in summary
+
+
+def test_simulate_bank_rejects_bad_hazards(tmp_path, capsys):
+    _, pain, _ = _paid_run(tmp_path, capsys)
+    sim = ["simulate-bank", str(pain), "--account", "FI2112345600000785"]
+    assert main([*sim, "--hazard", "1=explode"]) == 2
+    assert main([*sim, "--hazard", "99=return"]) == 2
+    assert "transfers" in capsys.readouterr().err
