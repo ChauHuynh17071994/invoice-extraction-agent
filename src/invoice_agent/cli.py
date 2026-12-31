@@ -7,6 +7,8 @@
     invoice-agent eval-po                                 # measure the purchase order match
     invoice-agent pay out/ --debtor-iban FI21...          # payment proposal + SEPA pain.001
     invoice-agent eval-pay                                # measure the payment proposal
+    invoice-agent reconcile pain001.xml camt053.xml       # match the run with the statement
+    invoice-agent eval-reconcile                          # measure bank reconciliation
 
 ``.txt`` files are accepted too (already-extracted invoice text).
 """
@@ -263,6 +265,28 @@ def _cmd_eval_pay(args: argparse.Namespace) -> int:
     hazard_wrong = sum(row["wrong"] for row in report["hazards"].values())
     if args.max_wrong is not None and hazard_wrong > args.max_wrong:
         failures.append(f"{hazard_wrong} wrong payments in the hazards > {args.max_wrong}")
+    for failure in failures:
+        print(f"GATE FAILED: {failure}", file=sys.stderr)
+    return 1 if failures else 0
+
+
+def _cmd_eval_reconcile(args: argparse.Namespace) -> int:
+    from .evaluate_reconcile import run_reconcile_eval, to_markdown, write_report
+    from .evaluate_review import held_out
+
+    report = run_reconcile_eval(held_out(args.held_out) if args.held_out else None)
+    json_path, md_path = write_report(report, args.out)
+    print(to_markdown(report))
+    print(f"reports: {json_path}, {md_path}", file=sys.stderr)
+    failures = []
+    if args.max_false_clears is not None and report["false_clears"] > args.max_false_clears:
+        failures.append(f"{report['false_clears']} false clears > {args.max_false_clears}")
+    if args.min_accuracy is not None and report["accuracy"] < args.min_accuracy:
+        failures.append(f"accuracy {report['accuracy']:.3f} < {args.min_accuracy}")
+    if args.min_accuracy is not None and report["ledger_correct"] < report["ledger_checked"]:
+        failures.append(
+            f"ledger wrong for {report['ledger_checked'] - report['ledger_correct']} documents"
+        )
     for failure in failures:
         print(f"GATE FAILED: {failure}", file=sys.stderr)
     return 1 if failures else 0
@@ -576,6 +600,23 @@ def build_parser() -> argparse.ArgumentParser:
         "--min-agreement", type=float, help="gate: share of runs that match the truth"
     )
     epay.set_defaults(func=_cmd_eval_pay)
+
+    erec = sub.add_parser(
+        "eval-reconcile", help="payment runs booked by the bank simulator, then reconciled"
+    )
+    erec.add_argument("--out", default="reports", help="folder for JSON + markdown reports")
+    erec.add_argument(
+        "--held-out", type=int, metavar="N", help="use N invoices outside the eval set instead"
+    )
+    erec.add_argument(
+        "--max-false-clears", type=int, help="gate: unpaid transfers reported as cleared"
+    )
+    erec.add_argument(
+        "--min-accuracy",
+        type=float,
+        help="gate: share of transfers with the right status (also: the ledger must be right)",
+    )
+    erec.set_defaults(func=_cmd_eval_reconcile)
 
     desk = sub.add_parser("review", help="list, approve or reject invoices in the review queue")
     actions = desk.add_subparsers(dest="action", required=True)
