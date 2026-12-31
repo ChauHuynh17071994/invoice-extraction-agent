@@ -8,7 +8,7 @@ Accounts-payable teams still key supplier invoices into the ERP by hand. Every s
 
 ## Status
 
-v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) and v0.4 (safe unattended runs: credit notes, duplicate detection, review workflow) v0.5 (supplier register), v0.6 (purchase order matching), v0.7 (orders billed across invoices), v0.8 (three-way match with goods receipts) and v0.9 (payment proposal with SEPA credit transfers) are complete. v0.2 (evaluation) is done except the measured Claude run, which needs an `ANTHROPIC_API_KEY` that CI does not have. See [ROADMAP.md](ROADMAP.md).
+v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) and v0.4 (safe unattended runs: credit notes, duplicate detection, review workflow) v0.5 (supplier register), v0.6 (purchase order matching), v0.7 (orders billed across invoices), v0.8 (three-way match with goods receipts) v0.9 (payment proposal with SEPA credit transfers) and v0.10 (bank reconciliation against camt.053 statements) are complete. v0.2 (evaluation) is done except the measured Claude run, which needs an `ANTHROPIC_API_KEY` that CI does not have. See [ROADMAP.md](ROADMAP.md).
 
 ## Features
 
@@ -22,6 +22,7 @@ v0.1 (extraction pipeline), v0.3 (Finnish identifiers, ERP CSV export, Docker) a
 - **Supplier register**: with `--suppliers suppliers.csv` an invoice from an unknown supplier, a renamed supplier, or one asking to be paid to a bank account that is not on file goes to review, and the ERP export uses the supplier's ERP id.
 - **Purchase order match**: with `--purchase-orders orders.csv` an invoice is matched against its order (two-way match): a price above the agreed one, more units than ordered, a line nobody ordered, another supplier's or an unknown order goes to review. With `--po-ledger` the units billed on exported invoices count too, so the same order billed twice is caught, and with `--goods-receipts` billing for goods that have not arrived is held (three-way match). Measured end to end from PDF: 242 of 242 seeded deviations flagged, no false alarms.
 - **Payment run**: `invoice-agent pay` turns approved records into a payment proposal (pay on the last discount day while an early-payment discount is open, otherwise on the due date; defer what falls due after the run; hold what is unsafe) and a SEPA `pain.001.001.03` bank file. Credit notes are netted against the same supplier, and a payment ledger keeps an invoice from being paid twice. Measured end to end from PDF: 0 wrong payments in 198 payment runs and hazard cases on the eval set (1263 on 200 held-out invoices).
+- **Bank reconciliation**: `invoice-agent reconcile` reads the pain.001 file that was sent and the bank's camt.053 statement and gives every transfer a status: cleared, returned (with the SEPA reason code), booked for another amount, booked twice or not booked yet; debits nobody sent are listed. Returned transfers are released from the payment ledger, so the next run pays those invoices again. Measured end to end from PDF through the bank simulator: 530 of 530 transfer outcomes right on 200 held-out invoices, 0 false clears.
 - **Review workflow**: `invoice-agent review` lists the queue, approves an invoice (with corrections, re-checked before it is accepted) or rejects it, and logs every changed field.
 - **Credit notes**: recognised in English, Finnish and Swedish wording, stored and exported with negative amounts; a document type that disagrees with the wording goes to review.
 - **Untrusted input**: invoice text is passed to Claude as delimited data, CSV cells cannot start a spreadsheet formula, and an unreadable PDF fails alone instead of stopping the folder.
@@ -74,6 +75,11 @@ flowchart LR
     D -->|seen before| X[skipped]
     OUT --> PAY[payment proposal<br/>discount / due / defer / hold]
     PAY --> XML[SEPA pain.001 + payment ledger]
+    XML --> BANK[(bank)]
+    BANK --> CAMT[camt.053 statement]
+    CAMT --> REC[reconcile<br/>cleared / returned / differs / twice / not booked]
+    XML --> REC
+    REC -->|returned| XML
 ```
 
 ## Quickstart
@@ -214,6 +220,32 @@ Only records that passed validation and are not waiting for review are paid (`--
 | credit note | paid together with the same supplier's invoices on the earliest date; held with them when the credit is larger than what is owed | |
 
 The discount is computed on the total including VAT and rounded half up to the cent. The bank file has one `PmtInf` per execution date and one transfer per supplier account and date; a single invoice carries its viitenumero or RF reference as a structured creditor reference (`SCOR`), several netted documents list their numbers as text. Texts are reduced to the SEPA Latin character set. The XML follows the pain.001.001.03 element order but is not validated against the XSD here, so run your bank's file check before the first real batch. The ledger is written only after the bank file, so a dry run never marks anything as paid.
+
+## Bank reconciliation
+
+A bank file sent is not a payment made. The bank can return a transfer (closed account, wrong account number), book it for another amount, not book it yet, or book it twice, and the statement can show debits the run never asked for. `invoice-agent reconcile` matches the pain.001 file with the bank's camt.053.001.02 statements on the `EndToEndId`, which the payment ledger now records for every paid document.
+
+```bash
+# after invoice-agent pay ... --payment-ledger paid.jsonl and the bank's statement for the day:
+invoice-agent reconcile payments/pain001.xml camt053.xml --out reconciliation/ \
+    --payment-ledger paid.jsonl            # returned transfers are released for the next run
+# no bank at hand: a pretend one books the file, transfer 1 returned, transfer 2 booked short
+invoice-agent simulate-bank payments/pain001.xml --account FI2112345600000785 \
+    --out camt053.xml --hazard 1=return --hazard 2=short --extra-debit 49.90:"Unknown payee"
+```
+
+| what the statement shows | status | what to do |
+|---|---|---|
+| one booked debit, same amount and currency | cleared | nothing |
+| a booked credit with a return reason (`AC04` closed account, `AC01` wrong account, ...) for the transfer | returned | the ledger entry is released (`--payment-ledger`); fix the account in the supplier register before the next run pays it again |
+| booked for another amount or currency | amount differs | ask the bank; the difference is in the reason column |
+| two booked debits | booked twice | ask the bank for one back |
+| no booked debit, or only a pending (`PDNG`) one | not booked | check again with the next statement; do **not** pay again yet |
+| a booked debit that matches no transfer | unknown debit | explain it |
+
+A debit without an `EndToEndId` (some banks drop it on batch items) is matched on account, amount and creditor reference instead, and the reason column says so. Incoming payments that are not returns are counted, not listed. `--fail-on-open` exits 1 while anything is not cleared, for a scheduled job. The ledger stays append-only: a release adds a `released` row, so the history shows the payment and its return.
+
+**Not covered:** the camt reader handles the parts of camt.053.001.02 above; other versions (camt.053.001.08) and camt.054 debit notifications are not read yet, and a statement in another bank's dialect may need a small mapping. The simulator is part of this repository, so run one real statement through `reconcile` before relying on it.
 
 ## Docker
 
@@ -374,7 +406,23 @@ The checks are deterministic, so 100 % here says the rules do what they claim on
 
 68 of 91 runs match the truth on the eval set (402 of 586 held out) and none pays a wrong amount, date or account; the rest wait in the review queue, mostly invoices whose labels the regex baseline cannot read. The discount was taken in 6 of the 7 last-day runs (38 of 56 held out; the others are in review or not in EUR). As with the PO match, the rules are deterministic: zero wrong payments says the proposal does what it claims on these cases, and how many invoices reach it depends on the extractor.
 
-CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 70% (just under the measured baseline). It also fails if the review queue flags less than 83% of the injected errors without a supplier register (94% with one), or flags any correct invoice, and if the purchase order match, two-way or three-way, misses a deviation or flags an acceptable invoice, and if the payment proposal pays anything differently from the truth or matches it in less than 74% of the runs.
+#### Bank reconciliation
+
+`invoice-agent eval-reconcile` reads the invoices back from PDF, pays the approved ones in runs of ten (pain.001 written and read back, payment ledger with `EndToEndId`s), books each run five times with the bank simulator, each time with seeded hazards on about half of the transfers plus one debit nobody sent, reconciles, and then checks the ledger: after releasing the returns, the next run must pay exactly the returned invoices again and hold every other one. A *false clear* is an unpaid transfer reported as cleared, the error that leaves a supplier unpaid while the books say paid. Measured 2026-12-31:
+
+| hazard | expected status | eval set (30): transfers / correct | held out (200) |
+|---|---|---|---|
+| none | cleared | 37 / 37 | 247 / 247 |
+| returned | returned | 6 / 6 | 50 / 50 |
+| booked short | amount differs | 10 / 10 | 56 / 56 |
+| missing | not booked | 5 / 5 | 42 / 42 |
+| pending | not booked | 14 / 14 | 46 / 46 |
+| booked twice | booked twice | 12 / 12 | 46 / 46 |
+| booked without EndToEndId | cleared | 6 / 6 | 43 / 43 |
+
+90 of 90 transfer outcomes right on the eval set (530 of 530 held out), 0 false clears, 15 of 15 unknown debits listed (65 of 65), and the ledger right for 90 of 90 documents in the next run (530 of 530). 22 of 30 invoices (128 of 200) are approved from PDF and 18 (106) are paid; the others wait in review or are held (not EUR). The simulator and the matcher are both in this repository and deterministic, so 100 % says the matching and the ledger release do what they claim on these hazards, not that every bank's statement reads cleanly.
+
+CI runs the offline eval on every push and fails if the clean-set exact match drops below 100% or the overall field accuracy below 70% (just under the measured baseline). It also fails if the review queue flags less than 83% of the injected errors without a supplier register (94% with one), or flags any correct invoice, and if the purchase order match, two-way or three-way, misses a deviation or flags an acceptable invoice, and if the payment proposal pays anything differently from the truth or matches it in less than 74% of the runs, and if reconciliation reports any unpaid transfer as cleared, gets any transfer status wrong or leaves the ledger wrong for the next run.
 
 ## License
 

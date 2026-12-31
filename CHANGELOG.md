@@ -4,6 +4,17 @@
 
 Bank reconciliation against camt.053 statements (roadmap v0.10).
 
+### Added
+- `invoice_agent.sepa.read_pain001`: the transfers a pain.001.001.03 file requested; every transfer has an `EndToEndId` (`Transfer.end_to_end`), now also recorded in the payment ledger.
+- `invoice_agent.camt`: camt.053.001.02 reader (booked and pending entries, debit/credit, batch bookings split per transaction, EndToEndId, counterparty, creditor reference, SEPA return reason codes) and a writer for tests.
+- `invoice_agent.reconcile`: cleared, returned, amount differs, booked twice, not booked, unknown debit; a debit without an EndToEndId is matched on account, amount and reference.
+- `PaymentLedger.release`: a returned transfer is released with an append-only `released` row, so the next run pays the invoice again.
+- `invoice-agent reconcile` (CSV and summary, `--payment-ledger`, `--fail-on-open`) and `invoice-agent simulate-bank` (a pretend bank with hazards per transfer number and extra debits).
+- `invoice-agent eval-reconcile`: measured 90 of 90 transfer outcomes right on the eval set (530 of 530 on 200 held-out invoices), 0 false clears, ledger right for every document in the next run; CI gate and a Docker smoke test.
+
+### Changed
+- Payment ledger rows written by `pay` with a bank file have an `end_to_end` field; older ledgers still load.
+
 ## 0.8.0 — 2026-12-31
 
 Payment proposal with SEPA credit transfers (roadmap v0.9).
