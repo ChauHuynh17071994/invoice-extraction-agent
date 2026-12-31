@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Bank reconciliation against camt.053 statements (roadmap v0.10).
+
+## 0.8.0 — 2026-12-31
+
 Payment proposal with SEPA credit transfers (roadmap v0.9).
 
 ### Added
