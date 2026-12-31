@@ -175,3 +175,59 @@ def build_pain001(
                 _sub(remit, "Ustrd", sepa_text(transfer.remittance, 140))
     ET.indent(root)
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+@dataclass(frozen=True)
+class SentTransfer:
+    """A credit transfer as requested in a pain.001 file (what the bank was asked to pay)."""
+
+    end_to_end: str
+    pay_date: date
+    creditor: str
+    iban: str
+    amount: Decimal
+    currency: str
+    reference: str | None = None
+    remittance: str | None = None
+
+
+def read_pain001(data: bytes | str) -> list[SentTransfer]:
+    """The transfers in a pain.001.001.03 file, in file order.
+
+    Raises ``ValueError`` for a document that is not pain.001.001.03, a transfer
+    without an ``EndToEndId`` or a repeated one (reconciliation matches on it).
+    """
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise ValueError(f"not an XML document: {exc}") from exc
+    if root.tag != f"{{{NAMESPACE}}}Document":
+        raise ValueError(f"not a pain.001.001.03 document: {root.tag}")
+    ns = {"p": NAMESPACE}
+    out: list[SentTransfer] = []
+    seen: set[str] = set()
+    for info in root.findall("p:CstmrCdtTrfInitn/p:PmtInf", ns):
+        pay_date = date.fromisoformat(info.findtext("p:ReqdExctnDt", "", ns))
+        for tx in info.findall("p:CdtTrfTxInf", ns):
+            end_to_end = (tx.findtext("p:PmtId/p:EndToEndId", "", ns) or "").strip()
+            if not end_to_end or end_to_end == "NOTPROVIDED":
+                raise ValueError("a transfer has no EndToEndId")
+            if end_to_end in seen:
+                raise ValueError(f"EndToEndId {end_to_end} appears twice")
+            seen.add(end_to_end)
+            amount = tx.find("p:Amt/p:InstdAmt", ns)
+            if amount is None or not amount.text:
+                raise ValueError(f"transfer {end_to_end} has no amount")
+            out.append(
+                SentTransfer(
+                    end_to_end=end_to_end,
+                    pay_date=pay_date,
+                    creditor=tx.findtext("p:Cdtr/p:Nm", "", ns),
+                    iban=normalise_iban(tx.findtext("p:CdtrAcct/p:Id/p:IBAN", "", ns)),
+                    amount=Decimal(amount.text),
+                    currency=amount.get("Ccy", "EUR"),
+                    reference=tx.findtext("p:RmtInf/p:Strd/p:CdtrRefInf/p:Ref", None, ns),
+                    remittance=tx.findtext("p:RmtInf/p:Ustrd", None, ns),
+                )
+            )
+    return out

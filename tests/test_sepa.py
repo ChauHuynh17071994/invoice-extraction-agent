@@ -6,7 +6,14 @@ import pytest
 
 from invoice_agent.payments import build_proposal
 from invoice_agent.schema import CashDiscount
-from invoice_agent.sepa import NAMESPACE, Debtor, build_pain001, sepa_text, transfers
+from invoice_agent.sepa import (
+    NAMESPACE,
+    Debtor,
+    build_pain001,
+    read_pain001,
+    sepa_text,
+    transfers,
+)
 from invoice_agent.synth import make_credit_note, make_invoice
 
 NS = {"p": NAMESPACE}
@@ -101,3 +108,37 @@ def test_end_to_end_ids_are_unique_per_date_and_written_to_the_file():
     assert ids[0].startswith(f"{a.due_date:%Y%m%d}-0001-")
     written = [e.text for e in _doc(proposal).findall(".//p:PmtId/p:EndToEndId", NS)]
     assert written == ids
+
+
+def test_read_pain001_round_trips_the_transfers():
+    a, b = _inv(1, net=14), _inv(2, net=12, payment_reference="Order 77")
+    proposal = build_proposal([("a", a), ("b", b)], RUN)
+    sent = read_pain001(build_pain001(proposal, DEBTOR, "RUN-1", CREATED))
+    items = transfers(proposal)
+    assert [s.end_to_end for s in sent] == [t.end_to_end for t in items]
+    assert [s.amount for s in sent] == [t.amount for t in items]
+    assert [s.pay_date for s in sent] == [t.pay_date for t in items]
+    by_iban = {s.iban: s for s in sent}
+    assert by_iban[a.iban.replace(" ", "")].reference == a.payment_reference
+    assert by_iban[b.iban.replace(" ", "")].remittance == b.invoice_number
+    assert all(s.currency == "EUR" for s in sent)
+
+
+@pytest.mark.parametrize(
+    ("xml", "message"),
+    [
+        (b"<nope", "not an XML"),
+        (b"<Document/>", "not a pain.001"),
+    ],
+)
+def test_read_pain001_rejects_other_documents(xml, message):
+    with pytest.raises(ValueError, match=message):
+        read_pain001(xml)
+
+
+def test_read_pain001_rejects_a_repeated_end_to_end_id():
+    proposal = build_proposal([("a", _inv(1, net=14)), ("b", _inv(2, net=14))], RUN)
+    xml = build_pain001(proposal, DEBTOR, "RUN-1", CREATED).decode()
+    first, second = [t.end_to_end for t in transfers(proposal)]
+    with pytest.raises(ValueError, match="appears twice"):
+        read_pain001(xml.replace(second, first))
