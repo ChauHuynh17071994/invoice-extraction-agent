@@ -367,7 +367,7 @@ def _cmd_pay(args: argparse.Namespace) -> int:
 
     from .payments import PaymentLedger, build_proposal
     from .schema import Invoice
-    from .sepa import Debtor, build_pain001
+    from .sepa import Debtor, build_pain001, transfers
 
     target = Path(args.path)
     if not target.exists():
@@ -406,8 +406,9 @@ def _cmd_pay(args: argparse.Namespace) -> int:
         (out / "pain001.xml").write_bytes(xml)
         summary["bank_file"] = str(out / "pain001.xml")
         if ledger is not None:  # only once the bank file exists
-            for line in proposal.to_pay:
-                ledger.record(line)
+            for transfer in transfers(proposal):
+                for line in transfer.lines:
+                    ledger.record(line, transfer.end_to_end)
             ledger.save()
     for reason in skipped:
         print(f"skipped {reason}", file=sys.stderr)

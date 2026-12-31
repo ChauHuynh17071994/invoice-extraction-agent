@@ -90,3 +90,14 @@ def test_nothing_to_pay_is_an_error():
     later = _inv(1, net=60)
     with pytest.raises(ValueError, match="nothing to pay"):
         build_pain001(build_proposal([("a", later)], RUN), DEBTOR, "RUN-1")
+
+
+def test_end_to_end_ids_are_unique_per_date_and_written_to_the_file():
+    a, b = _inv(1, net=14), _inv(2, net=14)
+    proposal = build_proposal([("a", a), ("b", b)], RUN)
+    items = transfers(proposal)
+    ids = [t.end_to_end for t in items]
+    assert len(set(ids)) == 2 and all(len(i) <= 35 for i in ids)
+    assert ids[0].startswith(f"{a.due_date:%Y%m%d}-0001-")
+    written = [e.text for e in _doc(proposal).findall(".//p:PmtId/p:EndToEndId", NS)]
+    assert written == ids

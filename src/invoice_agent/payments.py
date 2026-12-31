@@ -181,8 +181,10 @@ class Proposal:
 class PaymentLedger:
     """JSONL file of invoices already sent to the bank, so a resent invoice is not paid twice.
 
-    One row per paid document: supplier key, normalised invoice number, source and
-    payment date. ``record`` keeps new rows in memory; ``save`` appends them once the
+    One row per paid document: supplier key, normalised invoice number, source,
+    payment date, amount and, when written with the bank file, the ``EndToEndId`` of
+    the transfer that carried it (reconciliation matches the bank statement on it).
+    ``record`` keeps new rows in memory; ``save`` appends them once the
     bank file has been written.
     """
 
@@ -199,7 +201,7 @@ class PaymentLedger:
     def paid(self, invoice: Invoice) -> dict[str, str] | None:
         return self._paid.get(invoice_key(invoice))
 
-    def record(self, line: ProposalLine) -> None:
+    def record(self, line: ProposalLine, end_to_end: str = "") -> None:
         supplier, number = invoice_key(line.invoice)
         row = {
             "supplier": supplier,
@@ -208,6 +210,8 @@ class PaymentLedger:
             "pay_date": line.pay_date.isoformat() if line.pay_date else "",
             "amount": f"{line.amount:.2f}",
         }
+        if end_to_end:
+            row["end_to_end"] = end_to_end
         self._paid[(supplier, number)] = row
         self._new.append(row)
 

@@ -378,6 +378,9 @@ def test_pay_writes_a_proposal_and_a_bank_file_and_never_pays_twice(tmp_path, ca
     assert doc.findtext(".//p:GrpHdr/p:CtrlSum", namespaces=ns) == summary["total"]
     rows = (tmp_path / "pay" / "payment_proposal.csv").read_text(encoding="utf-8").splitlines()
     assert len(rows) == 7
+    paid = [json.loads(x) for x in (tmp_path / "paid.jsonl").read_text().splitlines()]
+    sent = {e.text for e in doc.findall(".//p:PmtId/p:EndToEndId", ns)}
+    assert {row["end_to_end"] for row in paid} == sent
 
     assert main(args + bank + ledger) == 0  # the same records again: all held
     again = json.loads(capsys.readouterr().out)

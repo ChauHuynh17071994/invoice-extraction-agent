@@ -63,6 +63,8 @@ class Transfer:
     creditor: str
     iban: str
     lines: list[ProposalLine] = field(default_factory=list)
+    end_to_end: str = ""
+    """``EndToEndId``, set by ``transfers``; the bank returns it on the statement."""
 
     @property
     def amount(self) -> Decimal:
@@ -98,11 +100,15 @@ def transfers(proposal: Proposal) -> list[Transfer]:
             raise ValueError(f"credit note {line.invoice.invoice_number} has no invoice to offset")
         max(same, key=lambda t: t.amount).lines.append(line)
     out = sorted(groups.values(), key=lambda t: (t.pay_date, t.creditor, t.iban))
+    numbering: dict[date, int] = {}
     for transfer in out:
         if transfer.amount <= 0:
             raise ValueError(
                 f"transfer to {transfer.creditor} on {transfer.pay_date} is not positive"
             )
+        n = numbering[transfer.pay_date] = numbering.get(transfer.pay_date, 0) + 1
+        first = transfer.lines[0].invoice.invoice_number
+        transfer.end_to_end = sepa_text(f"{transfer.pay_date:%Y%m%d}-{n:04d}-{first}", 35)
     return out
 
 
@@ -154,10 +160,9 @@ def build_pain001(
         else:
             _sub(_sub(agent, "Othr"), "Id", "NOTPROVIDED")
         _sub(info, "ChrgBr", "SLEV")
-        for n, transfer in enumerate(batch, start=1):
+        for transfer in batch:
             tx = _sub(info, "CdtTrfTxInf")
-            end_to_end = f"{pay_date:%Y%m%d}-{n:04d}-{transfer.lines[0].invoice.invoice_number}"
-            _sub(_sub(tx, "PmtId"), "EndToEndId", sepa_text(end_to_end, 35))
+            _sub(_sub(tx, "PmtId"), "EndToEndId", transfer.end_to_end)
             _sub(_sub(tx, "Amt"), "InstdAmt", _amount(transfer.amount), Ccy="EUR")
             _sub(_sub(tx, "Cdtr"), "Nm", sepa_text(transfer.creditor, 70))
             _sub(_sub(_sub(tx, "CdtrAcct"), "Id"), "IBAN", transfer.iban)
