@@ -129,3 +129,17 @@ Approved invoices still have to be paid: on time, once, to the account on file, 
 - [x] `invoice-agent eval-pay`: proposal from PDFs against the proposal from ground truth, with seeded payment hazards
 - [x] CI gate and a Docker smoke test
 - [x] README payment section with measured numbers and changelog
+
+## v0.10 — bank reconciliation (camt.053)
+A bank file sent is not a payment made: a transfer can be returned (closed account, wrong name), booked for a different amount, or not booked yet, and the statement can show debits nobody sent. Reconciliation reads the bank's account statement and closes the loop: cleared payments stay in the payment ledger, returned ones are released so the next run pays them again.
+- [ ] Release 0.8.0 (v0.9): version bump and changelog
+- [ ] Payment ledger rows carry the pain.001 EndToEndId of their transfer
+- [ ] Read a pain.001.001.03 file back into the transfers it requested
+- [ ] Read a camt.053.001.02 statement: booked entries, debit/credit, EndToEndId, references, return reason codes
+- [ ] Reconcile transfers with statement entries: cleared, amount differs, returned, not booked yet, unknown debit
+- [ ] Returned payments are released from the payment ledger so the next run pays them again
+- [ ] Bank simulator: a camt.053 statement for a pain.001 file, with seeded returns, short bookings, missing and unknown entries
+- [ ] `invoice-agent reconcile`: reconciliation CSV and summary, `--payment-ledger` releases returns
+- [ ] `invoice-agent eval-reconcile`: eval set paid, booked by the simulator with hazards, reconciled and scored
+- [ ] CI gate and a Docker smoke test
+- [ ] README reconciliation section with measured numbers and changelog
