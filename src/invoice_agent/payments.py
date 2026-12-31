@@ -196,7 +196,11 @@ class PaymentLedger:
             for text in self.path.read_text(encoding="utf-8").splitlines():
                 if text.strip():
                     row = json.loads(text)
-                    self._paid[(row["supplier"], row["invoice_number"])] = row
+                    key = (row["supplier"], row["invoice_number"])
+                    if row.get("released"):
+                        self._paid.pop(key, None)
+                    else:
+                        self._paid[key] = row
 
     def paid(self, invoice: Invoice) -> dict[str, str] | None:
         return self._paid.get(invoice_key(invoice))
@@ -214,6 +218,27 @@ class PaymentLedger:
             row["end_to_end"] = end_to_end
         self._paid[(supplier, number)] = row
         self._new.append(row)
+
+    def release(self, end_to_end: str, reason: str) -> list[dict[str, str]]:
+        """Forget the documents paid by transfer ``end_to_end`` (the bank returned it).
+
+        The ledger stays append-only: a ``released`` row is written for each, so the
+        history shows the payment and its return, and the next run pays the invoice
+        again. A later payment of the same invoice under another EndToEndId is kept.
+        """
+        released = []
+        for key, row in list(self._paid.items()):
+            if row.get("end_to_end") == end_to_end:
+                del self._paid[key]
+                tombstone = {
+                    "supplier": key[0],
+                    "invoice_number": key[1],
+                    "end_to_end": end_to_end,
+                    "released": reason,
+                }
+                self._new.append(tombstone)
+                released.append(row)
+        return released
 
     def save(self) -> None:
         if self.path is None or not self._new:

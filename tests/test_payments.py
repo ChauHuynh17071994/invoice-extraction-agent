@@ -183,3 +183,43 @@ def test_duplicates_and_ledger_prevent_paying_twice(tmp_path):
     later = build_proposal([("a2.pdf", a)], RUN, ledger=PaymentLedger(tmp_path / "paid.jsonl"))
     assert later.lines[0].decision == "hold"
     assert later.lines[0].reason == f"already paid on {a.due_date} (a.pdf)"
+
+
+def test_a_returned_transfer_is_released_and_paid_again(tmp_path):
+    from invoice_agent.payments import PaymentLedger, build_proposal
+
+    a, b = _inv(5, net=30), _inv(6, net=30)
+    path = tmp_path / "paid.jsonl"
+    ledger = PaymentLedger(path)
+    first = build_proposal([("a.pdf", a), ("b.pdf", b)], RUN)
+    for n, line in enumerate(first.to_pay):
+        ledger.record(line, f"E2E-{n}")
+    ledger.save()
+
+    ledger = PaymentLedger(path)
+    released = ledger.release("E2E-0", "AC04: closed account")
+    assert [row["source"] for row in released] == [first.to_pay[0].source]
+    assert ledger.release("E2E-0", "again") == []  # nothing left to release
+    ledger.save()
+    rows = path.read_text().splitlines()
+    assert len(rows) == 3 and '"released": "AC04: closed account"' in rows[-1]
+
+    again = build_proposal([("a.pdf", a), ("b.pdf", b)], RUN, ledger=PaymentLedger(path))
+    decisions = {line.source: line.decision for line in again.lines}
+    assert decisions[first.to_pay[0].source] == "pay"
+    assert decisions[first.to_pay[1].source] == "hold"
+
+
+def test_release_keeps_a_later_payment_under_another_id(tmp_path):
+    from invoice_agent.payments import PaymentLedger, build_proposal
+
+    a = _inv(5, net=30)
+    [line] = build_proposal([("a.pdf", a)], RUN).to_pay
+    ledger = PaymentLedger(tmp_path / "paid.jsonl")
+    ledger.record(line, "OLD")
+    ledger.release("OLD", "AC01")
+    ledger.record(line, "NEW")
+    ledger.save()
+    reloaded = PaymentLedger(tmp_path / "paid.jsonl")
+    assert reloaded.release("OLD", "late return") == []
+    assert reloaded.paid(a)["end_to_end"] == "NEW"
