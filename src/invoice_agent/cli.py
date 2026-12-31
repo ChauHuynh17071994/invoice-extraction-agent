@@ -416,6 +416,37 @@ def _cmd_pay(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_reconcile(args: argparse.Namespace) -> int:
+    from .camt import read_camt053
+    from .payments import PaymentLedger
+    from .reconcile import reconcile
+    from .sepa import read_pain001
+
+    try:
+        sent = read_pain001(Path(args.payments).read_bytes())
+        statements = [s for path in args.statements for s in read_camt053(Path(path).read_bytes())]
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    result = reconcile(sent, statements)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "reconciliation.csv").write_text(result.to_csv(), encoding="utf-8")
+    summary = result.summary()
+    if args.payment_ledger:
+        ledger = PaymentLedger(args.payment_ledger)
+        released = 0
+        for line in result.by_status("returned"):
+            released += len(ledger.release(line.transfer.end_to_end, line.reason))
+        ledger.save()
+        summary["released"] = released
+    for line in result.open_items:
+        row = line.row()
+        print(f"{line.status}: {row['end_to_end'] or row['entry']} {line.reason}", file=sys.stderr)
+    print(json.dumps(summary, indent=2))
+    return 1 if args.fail_on_open and result.open_items else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="invoice-agent",
@@ -599,6 +630,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-review", action="store_true", help="also pay invoices flagged for review"
     )
     pay.set_defaults(func=_cmd_pay)
+
+    rec = sub.add_parser(
+        "reconcile", help="match a pain.001 payment file with camt.053 bank statements"
+    )
+    rec.add_argument("payments", help="pain.001 file sent to the bank (from pay)")
+    rec.add_argument("statements", nargs="+", help="camt.053 statements covering the run")
+    rec.add_argument("--out", default="reconciliation", help="folder for reconciliation.csv")
+    rec.add_argument(
+        "--payment-ledger",
+        metavar="JSONL",
+        help="release returned transfers from the ledger so the next run pays them again",
+    )
+    rec.add_argument(
+        "--fail-on-open", action="store_true", help="exit 1 when anything is not cleared"
+    )
+    rec.set_defaults(func=_cmd_reconcile)
 
     gen = sub.add_parser("generate", help="write fictional invoice PDFs with ground truth")
     gen.add_argument("out", help="output folder")

@@ -402,3 +402,50 @@ def test_pay_rejects_a_bad_debtor_iban_and_skips_review(tmp_path, capsys):
     captured = capsys.readouterr()
     assert json.loads(captured.out)["skipped"] == 1
     assert "needs review" in captured.err
+
+
+def _paid_run(tmp_path, capsys, count=4):
+    from datetime import timedelta
+
+    items = generate(tmp_path / "in", count)
+    assert main(["extract", str(tmp_path / "in"), "--out", str(tmp_path / "out")]) == 0
+    run = (max(it.invoice.due_date for it in items) - timedelta(days=3)).isoformat()
+    ledger = tmp_path / "paid.jsonl"
+    args = ["pay", str(tmp_path / "out"), "--out", str(tmp_path / "pay"), "--run-date", run]
+    args += ["--debtor-iban", "FI2112345600000785", "--payment-ledger", str(ledger)]
+    assert main(args) == 0
+    capsys.readouterr()
+    return args, tmp_path / "pay" / "pain001.xml", ledger
+
+
+def test_reconcile_clears_booked_payments_and_releases_returns(tmp_path, capsys):
+    from invoice_agent.bank_sim import simulate_statement, statement_xml
+    from invoice_agent.sepa import read_pain001
+
+    pay, pain, ledger = _paid_run(tmp_path, capsys)
+    sent = read_pain001(pain.read_bytes())
+    returned = sent[0].end_to_end
+    stmt = simulate_statement(sent, "FI2112345600000785", {returned: "return"})
+    camt = tmp_path / "camt053.xml"
+    camt.write_bytes(statement_xml(stmt))
+
+    rec = ["reconcile", str(pain), str(camt), "--out", str(tmp_path / "rec")]
+    assert main([*rec, "--payment-ledger", str(ledger), "--fail-on-open"]) == 1
+    captured = capsys.readouterr()
+    summary = json.loads(captured.out)
+    assert (summary["cleared"], summary["returned"], summary["released"]) == (len(sent) - 1, 1, 1)
+    assert f"returned: {returned} AC04: closed account" in captured.err
+    rows = (tmp_path / "rec" / "reconciliation.csv").read_text(encoding="utf-8").splitlines()
+    assert len(rows) == len(sent) + 1
+
+    assert main([*pay, "--out", str(tmp_path / "pay2")]) == 0  # next run pays the return again
+    again = json.loads(capsys.readouterr().out)
+    assert again["pay"] == 1
+
+
+def test_reconcile_rejects_files_it_cannot_read(tmp_path, capsys):
+    bad = tmp_path / "x.xml"
+    bad.write_text("<Document/>")
+    assert main(["reconcile", str(bad), str(bad)]) == 2
+    assert "not a pain.001" in capsys.readouterr().err
+    assert main(["reconcile", str(tmp_path / "missing.xml"), str(bad)]) == 2
