@@ -58,6 +58,9 @@ jobs:
       - name: Payment proposal gate (from PDF against the ground truth, with payment hazards)
         # 68 of 91 runs match the truth, 23 wait in review, 0 wrong payments (measured 2026-12-27).
         run: invoice-agent eval-pay --out reports --max-wrong 0 --min-agreement 0.74
+      - name: Bank reconciliation gate (payment runs booked by the bank simulator)
+        # 90 of 90 transfer outcomes right, 0 false clears, ledger right for 90 of 90 (measured 2026-12-31).
+        run: invoice-agent eval-reconcile --out reports --max-false-clears 0 --min-accuracy 1.0
       - name: Publish eval table
         if: always()
         run: cat reports/*.md reports/three-way/*.md >> "$GITHUB_STEP_SUMMARY"
@@ -123,6 +126,19 @@ jobs:
             grep -q "<NbOfTxs>3</NbOfTxs>" /data/pay/pain001.xml &&
             invoice-agent pay /data/out --out /data/pay2 --run-date 2026-12-31 \
               --payment-ledger /data/paid.jsonl | grep -q "\"hold\": 3"'
+      - name: Reconciliation inside the image (a returned transfer is paid again next run)
+        run: |
+          docker run --rm "$IMAGE" sh -c '
+            invoice-agent generate /data/in --count 3 &&
+            invoice-agent extract /data/in --out /data/out &&
+            invoice-agent pay /data/out --out /data/pay --run-date 2026-12-31 \
+              --debtor-iban FI2112345600000785 --payment-ledger /data/paid.jsonl &&
+            invoice-agent simulate-bank /data/pay/pain001.xml --account FI2112345600000785 \
+              --out /data/camt053.xml --hazard 1=return &&
+            invoice-agent reconcile /data/pay/pain001.xml /data/camt053.xml --out /data/rec \
+              --payment-ledger /data/paid.jsonl | grep -q "\"returned\": 1" &&
+            invoice-agent pay /data/out --out /data/pay2 --run-date 2026-12-31 \
+              --payment-ledger /data/paid.jsonl | grep -q "\"pay\": 1"'
       - name: API answers /health and POST /extract
         run: |
           docker run -d --name api -p 8000:8000 "$IMAGE"

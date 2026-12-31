@@ -142,5 +142,5 @@ A bank file sent is not a payment made: a transfer can be returned (closed accou
 - [x] `invoice-agent reconcile`: reconciliation CSV and summary, `--payment-ledger` releases returns
 - [x] `invoice-agent simulate-bank`: a camt.053 statement for a pain.001 file from the command line, hazards by transfer number
 - [x] `invoice-agent eval-reconcile`: eval set paid, booked by the simulator with hazards, reconciled and scored
-- [ ] CI gate and a Docker smoke test
+- [x] CI gate and a Docker smoke test
 - [ ] README reconciliation section with measured numbers and changelog
